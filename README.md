@@ -9,14 +9,14 @@ A fresh iPhone app identity, separate from the old Bolt builds and from OneKit's
 ## Auto and Offline preview
 In Assistant, enter a reference question and tap the globe. Auto sends only that question to English Wikipedia and the local Qwen model answers from returned excerpts, with links. Ordinary send still stays local. Auto falls back to a visibly unsourced local answer on network failure or no references. It does not search news or the whole web. Switch to Offline in the Assistant menu or on the Tool recipes screen; in-flight Bolt requests are cancelled. Local tools and Files imports remain available. Reconnecting does not replay requests. No research content is sent to the laptop trainer.
 
-Paired Windows control, broader search and verified laptop training are not part of this preview.
+Windows Peer is a pairing preview with two explicitly confirmed actions: open Calculator and open Notepad. It is not screen sharing, remote shell, unrestricted desktop control, or a background job runner. See [Windows Peer setup](WindowsPeer/README.md). Broader search and verified laptop training are still pending.
 
 ## Laptop to iPhone
 The Windows setup writes `status_latest.json` only after a bounded candidate run finishes. Share that single JSON privately to Files, open **Learn → Import laptop report**, and select the file. It checks the five fixed benchmark IDs and fingerprint, scores, consistency, and file size. This version does not open a network listener, automatically upload your data, or install weights. There is no verified training report to import until the first real laptop run succeeds.
 
 If a candidate improves a held-out check, that is evidence for that case only. A candidate becomes a phone model only through a separate reviewed GGUF export and import. A report is not signed attestation, internet credentials, or a model artifact.
 
-## Build Bolt 0.1.3 (4)
+## Build Bolt 0.1.4 (5)
 Use a Mac with full Xcode selected, the iOS SDK, and XcodeGen. The laptop trainer and any new trained checkpoint are not required.
 
 ```sh

@@ -33,6 +33,25 @@ final class BoltNetwork: ObservableObject {
               url.user == nil, url.password == nil, url.port == nil,
               ["raw.githubusercontent.com","en.wikipedia.org"].contains(url.host?.lowercased() ?? ""),
               maxBytes > 0, maxBytes <= 65_536 else { throw BoltConnectionError.response }
+        return try await fetch(request,maxBytes:maxBytes)
+    }
+
+    func peerJSON(_ pair: BoltPeerIdentity, action: BoltPeerAction? = nil) async throws -> Data {
+        guard mode == .auto else { throw BoltConnectionError.offline }
+        let verified = try BoltPeerIdentity(host:pair.host,key:pair.key)
+        guard let url = verified.url(for:action == nil ? .status : .actions) else { throw BoltPeerError.badPair }
+        var request = URLRequest(url:url)
+        request.setValue("Bearer " + verified.key,forHTTPHeaderField:"Authorization")
+        request.setValue("application/json",forHTTPHeaderField:"Accept")
+        if let action {
+            request.httpMethod = "POST"
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.httpBody = try JSONEncoder().encode(["action":action.rawValue,"request_id":UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()])
+        }
+        return try await fetch(request,maxBytes:4_096)
+    }
+
+    private func fetch(_ request: URLRequest,maxBytes: Int) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 7
         config.timeoutIntervalForResource = 10
@@ -99,7 +118,7 @@ enum BoltReferenceSearch {
             .map { URLQueryItem(name:$0.0,value:$0.1) }
         guard let url = route.url else { throw BoltConnectionError.response }
         var request = URLRequest(url:url)
-        request.setValue("BoltReframe/0.1.3 (https://github.com/R347H4CK3R/Bolt-Reframe)",forHTTPHeaderField:"User-Agent")
+        request.setValue("BoltReframe/0.1.4 (https://github.com/R347H4CK3R/Bolt-Reframe)",forHTTPHeaderField:"User-Agent")
         request.setValue("application/json",forHTTPHeaderField:"Accept")
         return try decode(await network.json(request,maxBytes:65_536))
     }

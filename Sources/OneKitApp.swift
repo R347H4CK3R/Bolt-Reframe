@@ -401,6 +401,9 @@ private struct BoltToolbox: View {
                     NavigationLink { DeskScreen() } label: { Label("Virtual desk",systemImage:"note.text") }
                     NavigationLink { RecipeScreen() } label: { Label("Tool recipes",systemImage:"shippingbox") }
                 }
+                Section("Connect a device") {
+                    NavigationLink { WindowsPeerScreen() } label: { Label("Windows PC",systemImage:"desktopcomputer") }
+                }
                 Section("Runs on this iPhone") {
                     Label("35 built-in tools, no laptop required",systemImage:"iphone")
                     Label("Training and reports are separate",systemImage:"lock.shield")
