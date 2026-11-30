@@ -39,6 +39,9 @@ private struct PeerResult: Decodable {
 
 struct WindowsPeerScreen: View {
     @EnvironmentObject private var network: BoltNetwork
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("bolt.pc.autoStatus") private var autoStatus = false
+    @State private var automaticRequest = false
     @State private var pair: BoltPeerIdentity?
     @State private var host = ""
     @State private var key = ""
@@ -58,6 +61,14 @@ struct WindowsPeerScreen: View {
                     Button("Check connection",systemImage:"desktopcomputer") {check(peer:pair)}
                         .disabled(network.mode == .offline || work != nil)
                     Button("Forget this PC",role:.destructive) {forget()}
+                }
+                Section {
+                    Toggle("Check PC status automatically", isOn: $autoStatus)
+                        .accessibilityIdentifier("bolt-pc-auto-check")
+                } header: {
+                    Text("Auto tasks")
+                } footer: {
+                    Text("Only while this screen is open in Auto mode. Bolt checks readiness every 30 seconds and does not open apps.")
                 }
                 if let info {
                     Section("PC actions") {
@@ -84,6 +95,13 @@ struct WindowsPeerScreen: View {
         .navigationTitle("Windows PC")
         .onAppear { pair = pairedComputer() }
         .onDisappear {work?.cancel()}
+        .task(id: autoCheckSession) { await watchStatus() }
+        .onChange(of: autoStatus) { _, enabled in
+            if !enabled && automaticRequest { work?.cancel() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active && automaticRequest { work?.cancel() }
+        }
         .onChange(of:network.generation) {_,_ in
             work?.cancel()
             info = nil
@@ -114,6 +132,7 @@ struct WindowsPeerScreen: View {
         do {
             try BoltPeerVault.remove()
             pair = nil
+            autoStatus = false
             info = nil
             status = "Forgot the pairing on this iPhone."
         } catch {status = error.localizedDescription}
@@ -149,13 +168,32 @@ struct WindowsPeerScreen: View {
         return try await network.peerJSON(peer)
     }
 
-    private func check(peer: BoltPeerIdentity) {
+    private var autoCheckSession: String {
+        "\(autoStatus)|\(network.generation)|\(pair?.host ?? "")|\(scenePhase == .active)"
+    }
+
+    private func watchStatus() async {
+        // Fixtures never let their simulated replies enter an automatic loop.
+        #if DEBUG
+        if simulatorActivity != nil { return }
+        #endif
+        while !Task.isCancelled, BoltPeerAutoCheck.isAllowed(
+            enabled: autoStatus, online: network.mode == .auto, paired: pair != nil, visible: scenePhase == .active
+        ), let target = pair {
+            if !confirm && work == nil { check(peer: target, automatic: true) }
+            do { try await Task.sleep(for: .seconds(30)) }
+            catch { return }
+        }
+    }
+
+    private func check(peer: BoltPeerIdentity, automatic: Bool = false) {
         guard work == nil, network.mode == .auto else {return}
         let generation = network.generation
         info = nil
         status = "Checking the paired PC…"
+        automaticRequest = automatic
         work = Task {
-            defer {work = nil}
+            defer {work = nil; automaticRequest = false}
             do {
                 let data = try await checkData(peer)
                 let reply = try BoltPeerStatus.decode(data)
