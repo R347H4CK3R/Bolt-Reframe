@@ -2,6 +2,7 @@ import Foundation
 import CryptoKit
 
 enum Storage {
+    static let packedModelFileName = "BoltCore.gguf"
     private static let modelLimit = 2_700_000_000
 
     static func home() throws -> URL {
@@ -24,7 +25,8 @@ enum Storage {
     static func activeModel() throws -> URL? {
         let imported=try currentModel()
         if FileManager.default.fileExists(atPath:imported.path) { return imported }
-        return Bundle.main.url(forResource:"BundledModel",withExtension:"gguf")
+        return Bundle.main.url(forResource:"BoltCore",withExtension:"gguf")
+            ?? Bundle.main.url(forResource:"BundledModel",withExtension:"gguf")
     }
 
     static func desk() throws -> DeskCore {

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import zipfile
 PLAN = Path(__file__).resolve().parents[1] / "ModelPack" / "packing-plan.json"
-BUNDLE_PATH = "Payload/Bolt.app/BundledModel.gguf"
+BUNDLE_PATH = "Payload/Bolt.app/BoltCore.gguf"
 
 def check(stream,size,plan):
     if size!=plan["newBytes"]:
@@ -26,9 +26,11 @@ def main():
     if a.model:
         with a.model.open("rb") as f:check(f,a.model.stat().st_size,plan)
     else:
+        if a.ipa.stat().st_size >= 3_000_000_000:
+            raise SystemExit("ERROR Bolt IPA must stay under 3 GB.")
         with zipfile.ZipFile(a.ipa) as z:
-            items=[i for i in z.infolist() if i.filename==BUNDLE_PATH]
-            if len(items)!=1: raise SystemExit("ERROR A build must contain exactly one bundled model.")
+            items=[i for i in z.infolist() if i.filename.startswith("Payload/Bolt.app/") and i.filename.lower().endswith(".gguf")]
+            if len(items)!=1 or items[0].filename!=BUNDLE_PATH: raise SystemExit("ERROR A build must contain exactly one bundled model.")
             item=items[0]
             if item.compress_type!=zipfile.ZIP_STORED: raise SystemExit("ERROR GGUF ZIP entry must be stored without recompression.")
             with z.open(item) as f:check(f,item.file_size,plan)

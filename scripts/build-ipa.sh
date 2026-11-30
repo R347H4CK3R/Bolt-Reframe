@@ -23,35 +23,35 @@ app="$PWD/build/derived/Build/Products/Release-iphoneos/Bolt.app"
 test -f "$app/Bolt"
 test "$(lipo -archs "$app/Bolt")" = arm64
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = com.nickel.boltreframe
-test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 7
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 8
 test ! -f "$app/embedded.mobileprovision"
 test -f "$app/Frameworks/llama.framework/llama"
 test -f "$app/onekit-tools.json"
 test -f "$app/model-tool-fixtures.json"
 test -f "$app/packing-plan.json"
 test -f "$app/Qwen-APACHE-2.0.txt"
-test ! -f "$app/BundledModel.gguf"
+test ! -f "$app/BoltCore.gguf"
 { xcodebuild -version; lipo -archs "$app/Bolt"; shasum -a 256 "$app/Bolt"; echo "ARM64 executable verified; compile-only output does not include model weights."; } > build/native-compile.txt
 if [[ "$mode" == "--compile-only" ]]; then
   cat build/native-compile.txt
   exit 0
 fi
 ./scripts/prepare-bundled-model.sh
-model="$PWD/vendor/BundledModel.gguf"
+model="$PWD/vendor/BoltCore.gguf"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/Payload"
 mv_app="$stage/Payload/Bolt.app"
 # Copy the small app payload without making a second 2.5 GB staging copy.
 mkdir "$mv_app"
-rsync -a --exclude '/BundledModel.gguf' "$app/" "$mv_app/"
-ln "$model" "$mv_app/BundledModel.gguf" || cp "$model" "$mv_app/BundledModel.gguf"
+rsync -a --exclude '/BoltCore.gguf' "$app/" "$mv_app/"
+ln "$model" "$mv_app/BoltCore.gguf" || cp "$model" "$mv_app/BoltCore.gguf"
 out="$PWD/build/Bolt-Bundled-unsigned.ipa"
 rm -f "$out"
 (
  cd "$stage"
- zip -qry "$out" Payload -x '*/BundledModel.gguf'
- zip -q0 "$out" Payload/Bolt.app/BundledModel.gguf
+ zip -qry "$out" Payload -x '*/BoltCore.gguf'
+ zip -q0 "$out" Payload/Bolt.app/BoltCore.gguf
 )
 unzip -tq "$out"
 zipinfo -1 "$out" | grep -Fx 'Payload/Bolt.app/Bolt'

@@ -1,8 +1,8 @@
 name: Bolt model-present simulator acceptance
 on:
   push:
-    branches: [verify/bolt-fast-v016]
-    paths: [UITests/**, .github/workflows/model-present-verification.yml]
+    branches: [verify/bolt-model-name-v017]
+    paths: [UITests/**, .github/workflows/model-present-verification.yml, scripts/verify-bundled-model.py]
 permissions:
   contents: read
 jobs:
@@ -41,8 +41,8 @@ jobs:
           ./scripts/prepare-bundled-model.sh
           app="$PWD/build/sim-derived/Build/Products/Debug-iphonesimulator/Bolt.app"
           test -x "$app/Bolt"
-          cp vendor/BundledModel.gguf "$app/BundledModel.gguf"
-          echo "430e67300a501e31fa0a1a7d458d271c119c20ff2f35e92428619b72d2b6f018  $app/BundledModel.gguf" | shasum -a 256 -c | tee build/proof/bundled-model.txt
+          cp vendor/BoltCore.gguf "$app/BoltCore.gguf"
+          echo "430e67300a501e31fa0a1a7d458d271c119c20ff2f35e92428619b72d2b6f018  $app/BoltCore.gguf" | shasum -a 256 -c | tee build/proof/bundled-model.txt
       - name: Verify immediate live sources, Offline, GitHub, and Windows UI
         shell: bash
         run: |

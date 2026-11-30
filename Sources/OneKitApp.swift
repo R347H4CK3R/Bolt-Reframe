@@ -35,6 +35,7 @@ private final class ChatState: ObservableObject {
     @Published var busy = false
     @Published var importing = false
     @Published var hasModel = false
+    @Published var modelName = "Local model"
     @Published var status = "Ready when you are."
     private var recent: [(String,String)] = []
     private var task: Task<Void,Never>?
@@ -143,7 +144,9 @@ private final class ChatState: ObservableObject {
     }
 
     func refresh() {
-        hasModel = (try? Storage.activeModel()) != nil
+        let active = try? Storage.activeModel()
+        hasModel = active != nil
+        modelName = active?.lastPathComponent == Storage.packedModelFileName ? "BoltCore · 35 tools" : "Local model"
     }
     func prompt(_ replacement: String? = nil) {
         let text = (replacement ?? input).trimmingCharacters(in:.whitespacesAndNewlines)
@@ -331,7 +334,7 @@ struct ChatScreen: View {
             Image(systemName:state.hasModel ? "checkmark.shield.fill" : "cpu")
                 .font(.title2).foregroundStyle(accent).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:4) {
-                Text(state.hasModel ? "One local model" : "Add your offline model")
+                Text(state.hasModel ? state.modelName : "Add your offline model")
                     .font(.headline)
                 Text("\(network.mode.title) · \(state.status)")
                     .font(.footnote).foregroundStyle(.secondary)

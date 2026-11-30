@@ -1,6 +1,6 @@
 # Bolt • local assistant and learning dashboard
 
-A fresh iPhone app identity, separate from the old Bolt builds and from OneKit's already-delivered project. The assistant keeps Qwen and the existing local utilities on the phone. The laptop is optional and never required for chat or local tools.
+A fresh iPhone app identity, separate from the old Bolt builds and from OneKit's already-delivered project. The assistant keeps Qwen and the existing local utilities on the phone. Its bundled model file is **BoltCore.gguf**, with unchanged pinned weights. Packaging rejects a final IPA of 3 GB or more. The laptop is optional and never required for chat or local tools.
 
 - **Assistant** runs Qwen3 4B with the original local utility engine. Its bundled model is read-only; local workspace files stay in the Bolt sandbox.
 - **Learn** imports a verified-format Windows training status JSON through Files. It shows benchmark counts and what changed, with an explicit *candidate only* state. This data is never executed and does not update the model.
@@ -16,7 +16,7 @@ The Windows setup writes `status_latest.json` only after a bounded candidate run
 
 If a candidate improves a held-out check, that is evidence for that case only. A candidate becomes a phone model only through a separate reviewed GGUF export and import. A report is not signed attestation, internet credentials, or a model artifact.
 
-## Build Bolt 0.1.6 (7)
+## Build Bolt 0.1.7 (8)
 Use a Mac with full Xcode selected, the iOS SDK, and XcodeGen. The laptop trainer and any new trained checkpoint are not required.
 
 ```sh
