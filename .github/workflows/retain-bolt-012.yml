@@ -1,0 +1,45 @@
+name: Retain exact Bolt 0.1.2 release candidate
+on:
+  push:
+    branches: [archive/bolt-012-candidate]
+    paths: [.github/workflows/retain-bolt-012.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  retain:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: R347H4CK3R/Bolt-Reframe
+      TAG: bolt-0.1.2-candidate-retained
+    steps:
+      - name: Verify original package and retain two pieces in unpublished draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json isDraft >/dev/null 2>&1; then
+            echo "Retention draft already exists; refusing replacement"
+            exit 1
+          fi
+          work="$(mktemp -d)"
+          cd "$work"
+          endpoint="repos/$GH_REPO/actions/artifacts/15342325479"
+          gh api "$endpoint" > metadata.json
+          jq -e '.expired == false and .workflow_run.id == 46339645681 and .workflow_run.head_sha == "a610b3f22a25317c5a36e2f54eca86b87f565ba2" and .digest == "sha256:4c3f1c9f06b2e9537bebe8634510998a6d938c9ba63c773f174273a6af337876"' metadata.json >/dev/null
+          gh api "$endpoint/zip" > original.zip
+          echo '4c3f1c9f06b2e9537bebe8634510998a6d938c9ba63c773f174273a6af337876  original.zip' | sha256sum -c -
+          unzip -p original.zip Bolt-Bundled-unsigned.ipa > Bolt-Bundled-unsigned.ipa
+          test "$(stat -c %s Bolt-Bundled-unsigned.ipa)" = 2501995774
+          echo 'b7edcd4680b69fc6be5a5b02c04577545150881d3e8ff833a19489687482145c  Bolt-Bundled-unsigned.ipa' > IPA-SHA256.txt
+          sha256sum -c IPA-SHA256.txt
+          split -b 1251000000 -d -a 2 Bolt-Bundled-unsigned.ipa Bolt-0.1.2.ipa.part-
+          sha256sum Bolt-0.1.2.ipa.part-00 Bolt-0.1.2.ipa.part-01 > PARTS-SHA256.txt
+          test "$(cat Bolt-0.1.2.ipa.part-00 Bolt-0.1.2.ipa.part-01 | sha256sum | cut -d' ' -f1)" = b7edcd4680b69fc6be5a5b02c04577545150881d3e8ff833a19489687482145c
+          gh release create "$TAG" --draft --target a610b3f22a25317c5a36e2f54eca86b87f565ba2 --title "Bolt 0.1.2 retained candidate (private draft)" --notes "Exact unsigned candidate retained before Actions expiry. Not a public release, not a SideStore or Strata catalog entry. Reassemble with cat Bolt-0.1.2.ipa.part-00 Bolt-0.1.2.ipa.part-01 > Bolt-Bundled-unsigned.ipa and verify IPA-SHA256.txt."
+          gh release upload "$TAG" Bolt-0.1.2.ipa.part-00 Bolt-0.1.2.ipa.part-01 PARTS-SHA256.txt IPA-SHA256.txt
+          gh release view "$TAG" --json isDraft,assets > verified.json
+          jq -e '.isDraft == true and (.assets|length) == 4 and ([.assets[]|select(.name|startswith("Bolt-0.1.2.ipa.part-"))|.size]|add) == 2501995774' verified.json >/dev/null
+          echo "Draft contains both exact candidate pieces and their checksums."
