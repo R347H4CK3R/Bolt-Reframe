@@ -28,14 +28,25 @@ final class BoltSuggestionsUITests: XCTestCase {
         screenshot.name = "Bolt-Suggestions-Drafts-Simulator"
         screenshot.lifetime = .keepAlways
         add(screenshot)
-        let remove = app.buttons["Delete draft"]
+        let remove = app.buttons["bolt-remove-draft"]
         if !remove.isHittable { app.swipeUp() }
         XCTAssertTrue(remove.waitForExistence(timeout: 10))
+        XCTAssertTrue(remove.isHittable)
         remove.tap()
-        let confirm = app.alerts.buttons["Delete draft"]
+        let alert = app.alerts["Delete this draft?"]
+        let confirm = alert.buttons["Confirm deletion"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        XCTAssertTrue(confirm.isHittable)
         confirm.tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
         XCTAssertTrue(saved.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["No saved suggestions yet."].waitForExistence(timeout: 10))
+        app.terminate()
+        app.launch()
+        openSuggestions(app)
+        if !app.staticTexts["No saved suggestions yet."].isHittable { app.swipeUp() }
+        XCTAssertTrue(app.staticTexts["No saved suggestions yet."].waitForExistence(timeout: 10))
+        XCTAssertFalse(saved.exists)
     }
 
     private func openSuggestions(_ app: XCUIApplication) {
