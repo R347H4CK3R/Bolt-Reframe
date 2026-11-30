@@ -16,6 +16,8 @@ jobs:
           python3 Tests/test_build_contract.py
           python3 -m unittest discover -s candidate -v
           ./scripts/test-core.sh
+          swiftc -swift-version 6 Sources/DeskURLTerminal.swift Sources/ToolCore.swift Sources/ToolManifest.swift Sources/UtilityCore.swift Sources/DeskCore.swift Tests/DeskURLTerminalChecks.swift -o "$RUNNER_TEMP/bolt-url-terminal"
+          "$RUNNER_TEMP/bolt-url-terminal"
           swiftc -swift-version 6 Sources/LearningReport.swift Tests/LearningReportTests.swift -o /tmp/bolt-receipt-check
           /tmp/bolt-receipt-check
           swiftc -swift-version 6 Sources/BoltNetworkPolicy.swift Sources/WikiRevision.swift Sources/BoltNetwork.swift Sources/BoltPeerIdentity.swift Sources/BoltGitHubReleases.swift Tests/ConnectivityTests.swift -o /tmp/bolt-connectivity-check

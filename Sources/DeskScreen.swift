@@ -1,6 +1,8 @@
+import UIKit
 import SwiftUI
 
 struct DeskScreen: View {
+    @EnvironmentObject private var network: BoltNetwork
     @Environment(\.dismiss) private var dismiss
     @State private var filename = ""
     @State private var bodyText = ""
@@ -8,6 +10,12 @@ struct DeskScreen: View {
     @State private var output = ""
     @State private var notices: [String] = []
     @State private var status = ""
+    @State private var terminalInput = ""
+    @State private var terminalOutput = ""
+    @State private var selectedURL: String?
+    @State private var reviewPlan: DeskRecipe?
+    @State private var showPlanReview = false
+    @State private var urlRead: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -25,6 +33,35 @@ struct DeskScreen: View {
                         }
                     }
                     if !status.isEmpty {Text(status).foregroundStyle(.secondary)}
+                }
+                Section {
+                    TextField("Type a command, e.g. urls", text: $terminalInput)
+                        .font(.body.monospaced())
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("bolt-terminal-input")
+                        .onSubmit { runTerminal() }
+                    Button("Run command", systemImage: "terminal", action: runTerminal)
+                        .disabled(terminalInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if urlRead != nil {
+                        Button("Stop reading", role: .destructive) { stopReading() }
+                    }
+                    if !terminalOutput.isEmpty {
+                        Text(verbatim: terminalOutput)
+                            .font(.body.monospaced())
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("bolt-terminal-output")
+                    }
+                    if let selectedURL {
+                        Button("Copy selected URL", systemImage: "doc.on.doc") {
+                            UIPasteboard.general.string = selectedURL
+                        }
+                    }
+                    DisclosureGroup("Commands") { Text(DeskURLTerminal.help).font(.footnote.monospaced()) }
+                } header: {
+                    Text("Local terminal")
+                } footer: {
+                    Text("Commands read the open note. Links stay local unless you explicitly read a supported public link in Auto.")
                 }
                 Section("Guest CPU") {
                     Text("An isolated 64-bit stack computer for simple programs. It cannot run Windows, macOS, or commands on your iPhone.")
@@ -45,9 +82,82 @@ struct DeskScreen: View {
             }
             .navigationTitle("Virtual Desk")
             .toolbar {Button("Done") { dismiss() }}
+            .alert("Run local plan?", isPresented: $showPlanReview, presenting: reviewPlan) { recipe in
+                Button("Cancel", role: .cancel) { reviewPlan = nil }
+                Button("Run \(recipe.steps.count) steps") { runLocalPlan(recipe) }
+            } message: { recipe in
+                Text("\(recipe.name)\n\n\(recipe.steps.map(\.tool).joined(separator: " → "))\n\nNo network or iOS system commands.")
+            }
             .onAppear { withDesk { _ in } }
+            .onDisappear { stopReading() }
+            .onChange(of: network.generation) { _, _ in stopReading() }
+            .onChange(of: bodyText) { _, _ in selectedURL = nil; stopReading() }
         }
     }
+    private func stopReading() {
+        guard let urlRead else { return }
+        urlRead.cancel()
+        self.urlRead = nil
+        terminalOutput = "Read stopped."
+    }
+
+    private func runTerminal() {
+        stopReading()
+        let input = terminalInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty else { return }
+        terminalInput = ""
+        if input == "tools" {
+            terminalOutput = ToolManifest.expected.map {
+                "\($0.name)(\($0.args.joined(separator: ", ")))"
+            }.joined(separator: "\n")
+            return
+        }
+        do {
+            switch try DeskURLTerminal.run(input, note: bodyText) {
+            case .text(let text): terminalOutput = text
+            case .select(let value):
+                selectedURL = value
+                terminalOutput = "Selected URL:\n" + value
+            case .tool(let json):
+                guard let call = ToolCall.parse(json) else {
+                    throw DeskURLTerminal.Error("Enter one JSON tool call. Type tools to see the available tools.")
+                }
+                let inputs = try DeskURLTerminal.bind(call.args, selectedURL: selectedURL)
+                let bound = ToolCall(tool: call.tool, args: inputs)
+                terminalOutput = String(try ToolCore(folder: Storage.workspace()).run(bound).prefix(12_000))
+            case .plan(let json):
+                reviewPlan = try DeskRecipe.opened(Data(json.utf8))
+                showPlanReview = true
+            case .read(let value):
+                guard network.mode == .auto else { terminalOutput = "Offline mode is on. No link was opened."; return }
+                guard let url = DeskURLTerminal.publicTextURL(value) else { return }
+                let generation = network.generation
+                terminalOutput = "Reading public text…"
+                urlRead = Task { @MainActor in
+                    do {
+                        let content = try await network.publicDeskText(url)
+                        try Task.checkCancellation()
+                        guard network.generation == generation else { return }
+                        terminalOutput = content.isEmpty ? "The link returned empty text." : content
+                        urlRead = nil
+                    } catch {
+                        guard !Task.isCancelled, network.generation == generation else { return }
+                        terminalOutput = "Couldn’t read public text. Nothing was opened or run."
+                        urlRead = nil
+                    }
+                }
+            }
+        } catch { terminalOutput = error.localizedDescription }
+    }
+
+    private func runLocalPlan(_ recipe: DeskRecipe) {
+        reviewPlan = nil
+        do {
+            let desk = try ToolCore(folder: Storage.workspace())
+            terminalOutput = try recipe.run(in: desk)
+        } catch { terminalOutput = error.localizedDescription }
+    }
+
     private func withDesk(_ work:(DeskCore)throws -> Void) {
         do {let desk=try Storage.desk();try work(desk);notices=try desk.notes()}
         catch {status=error.localizedDescription}

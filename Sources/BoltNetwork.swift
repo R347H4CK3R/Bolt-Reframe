@@ -53,6 +53,22 @@ final class BoltNetwork: ObservableObject {
         return try WikiRevision.decode(pageID: pageID, body: await json(request, maxBytes: 32_768))
     }
 
+    func publicDeskText(_ url: URL) async throws -> String {
+        guard mode == .auto else { throw BoltConnectionError.offline }
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.scheme == "https",
+              ["raw.githubusercontent.com", "gist.githubusercontent.com"].contains(c.host?.lowercased() ?? ""),
+              c.user == nil, c.password == nil, c.port == nil, c.query == nil, c.fragment == nil,
+              c.path.count > 1 else { throw BoltConnectionError.response }
+        var request = URLRequest(url: url)
+        request.setValue("text/plain", forHTTPHeaderField: "Accept")
+        let bytes = try await fetch(request, maxBytes: 16_384)
+        guard let text = String(data: bytes, encoding: .utf8),
+              !text.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0) && !["\n", "\r", "\t"].contains(String($0))
+              }) else { throw BoltConnectionError.response }
+        return text
+    }
+
     func peerJSON(_ pair: BoltPeerIdentity, action: BoltPeerAction? = nil) async throws -> Data {
         guard mode == .auto else { throw BoltConnectionError.offline }
         let verified = try BoltPeerIdentity(host:pair.host,key:pair.key)
