@@ -63,7 +63,7 @@ jobs:
           )"
           xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
             -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/memory-sim" \
-            -only-testing:BoltConnectedUITests/BoltMemoryUITests -resultBundlePath "$PWD/build/memory-tests.xcresult" \
+            -only-testing:BoltConnectedUITests/BoltMemoryUITests -only-testing:BoltConnectedUITests/BoltArticleWatchUITests -resultBundlePath "$PWD/build/memory-tests.xcresult" \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test \
             | tee build/memory-proof/ui.log
       - name: Collect actual simulator captures

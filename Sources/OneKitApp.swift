@@ -60,6 +60,16 @@ private final class ChatState: ObservableObject {
     private var task: Task<Void,Never>?
     private let model = LocalModel()
 
+    init() {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--bolt-article-offline-fixture"),
+           let url = URL(string: "https://en.wikipedia.org/?curid=3901") {
+            entries = [Bubble(mine: false, text: "Test citation for the Wikipedia follow flow.",
+                              sources: [BoltReference(id: 3901, title: "Test article: coastal geology", excerpt: "", url: url)])]
+        }
+        #endif
+    }
+
     func send(through network: BoltNetwork, memories:[String]) {
         let question = input.trimmingCharacters(in:.whitespacesAndNewlines)
         if let query = BoltReleaseQuery.parse(question) {
