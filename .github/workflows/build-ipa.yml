@@ -27,6 +27,8 @@ jobs:
           ./scripts/test-core.sh
           swiftc -swift-version 6 Sources/LearningReport.swift Tests/LearningReportTests.swift -o /tmp/bolt-receipt-check
           /tmp/bolt-receipt-check
+          swiftc -swift-version 6 Sources/BoltNetworkPolicy.swift Sources/BoltNetwork.swift Tests/ConnectivityTests.swift -o /tmp/bolt-connectivity-check
+          /tmp/bolt-connectivity-check
       - name: Build and verify exact selected output
         env:
           BUILD_MODE: ${{ inputs.build_mode }}

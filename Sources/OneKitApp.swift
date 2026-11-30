@@ -4,6 +4,7 @@ import UIKit
 
 @main
 struct BoltApp: App {
+    @StateObject private var network = BoltNetwork()
     var body: some Scene {
         WindowGroup {
             TabView {
@@ -13,6 +14,7 @@ struct BoltApp: App {
             }
             .tint(Color(red:0.49,green:0.72,blue:1))
             .preferredColorScheme(.dark)
+            .environmentObject(network)
         }
     }
 }
@@ -22,6 +24,7 @@ private struct Bubble: Identifiable {
     let mine: Bool
     let text: String
     var trace: [ToolEvent] = []
+    var sources: [BoltReference] = []
 }
 
 @MainActor
@@ -35,6 +38,45 @@ private final class ChatState: ObservableObject {
     private var recent: [(String,String)] = []
     private var task: Task<Void,Never>?
     private let model = LocalModel()
+
+    func research(through network: BoltNetwork) {
+        let question = input.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard hasModel, !busy, !importing, !question.isEmpty, question.count <= 350 else { return }
+        let requestGeneration = network.generation
+        entries.append(Bubble(mine:true,text:question))
+        input = ""
+        busy = true
+        status = network.mode == .offline ? "Offline · no live sources" : "Checking Wikipedia…"
+        task = Task {
+            defer { busy = false; task = nil }
+            do {
+                guard let active = try Storage.activeModel() else { throw OneKitError.message("Model not available.") }
+                var sources: [BoltReference] = []
+                if network.mode == .auto {
+                    do { sources = try await BoltReferenceSearch.lookup(question,through:network) }
+                    catch is CancellationError { throw CancellationError() }
+                    catch { status = "No live sources · answering on this iPhone" }
+                }
+                try Task.checkCancellation()
+                guard network.generation == requestGeneration else { throw CancellationError() }
+                if sources.isEmpty {
+                    let reply = try await model.unsourcedResearch(question,file:active)
+                    try Task.checkCancellation()
+                    guard network.generation == requestGeneration else { throw CancellationError() }
+                    entries.append(Bubble(mine:false,text:"No live sources. " + reply))
+                    status = "Offline answer · no live verification"
+                } else {
+                    status = "Answering from references on this iPhone…"
+                    let reply = try await model.sourceAnswer(question,file:active,sources:sources)
+                    try Task.checkCancellation()
+                    guard network.generation == requestGeneration else { throw CancellationError() }
+                    entries.append(Bubble(mine:false,text:reply,sources:sources))
+                    status = "Online references · local model"
+                }
+            } catch is CancellationError { status = "Lookup stopped. Nothing will restart automatically." }
+            catch { status = error.localizedDescription }
+        }
+    }
 
     func refresh() {
         hasModel = (try? Storage.activeModel()) != nil
@@ -145,6 +187,7 @@ private final class ChatState: ObservableObject {
 }
 
 struct ChatScreen: View {
+    @EnvironmentObject private var network: BoltNetwork
     @StateObject private var state = ChatState()
     @State private var showPicker = false
     @State private var modelPicker = true
@@ -185,6 +228,10 @@ struct ChatScreen: View {
             .toolbar {
                 ToolbarItem(placement:.topBarTrailing) {
                     Menu {
+                        Button(network.mode == .auto ? "Switch to Offline" : "Switch to Auto",
+                               systemImage:network.mode == .auto ? "wifi.slash" : "wifi") {
+                            network.set(network.mode == .auto ? .offline : .auto)
+                        }
                         Button("Import model",systemImage:"cpu") { openPicker(true) }
                         Button("Import text files",systemImage:"doc.on.doc") { openPicker(false) }
                         Button("Add sample file",systemImage:"folder.badge.plus",action:state.sample)
@@ -222,7 +269,7 @@ struct ChatScreen: View {
             VStack(alignment:.leading,spacing:4) {
                 Text(state.hasModel ? "One local model" : "Add your offline model")
                     .font(.headline)
-                Text(state.status)
+                Text("\(network.mode.title) · \(state.status)")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Spacer()
@@ -255,6 +302,12 @@ struct ChatScreen: View {
         VStack(alignment:item.mine ? .trailing : .leading,spacing:8) {
             Text(item.mine ? "You" : "Bolt").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Text(item.text).textSelection(.enabled).frame(maxWidth:.infinity,alignment:item.mine ? .trailing : .leading)
+            ForEach(Array(item.sources.enumerated()),id:\.element.id) { number, source in
+                Link(destination:source.url) {
+                    Label("[\(number + 1)] " + source.title,systemImage:"arrow.up.right.square")
+                }
+                .font(.caption).foregroundStyle(accent).disabled(network.mode == .offline)
+            }
             ForEach(item.trace) { event in
                 DisclosureGroup {
                     Text(event.output).font(.footnote.monospaced()).textSelection(.enabled)
@@ -279,6 +332,15 @@ struct ChatScreen: View {
                 .padding(12)
                 .background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
                 .disabled(!state.hasModel || state.importing)
+            Button {
+                state.research(through:network)
+            } label: {
+                Image(systemName:network.mode == .auto ? "globe" : "wifi.slash")
+                    .font(.title3).frame(width:35,height:44)
+            }
+            .accessibilityLabel(network.mode == .auto ? "Research on Wikipedia" : "Answer without web sources")
+            .accessibilityHint("In Auto, only the question is sent to Wikipedia.")
+            .disabled(state.busy || !state.hasModel || state.importing || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || state.input.count > 350)
             Button {
                 if state.busy { state.cancel() } else { state.prompt() }
             } label: {

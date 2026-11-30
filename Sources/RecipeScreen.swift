@@ -2,35 +2,9 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
-private final class NoRecipeRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,
-                    newRequest request:URLRequest,completionHandler:@escaping @Sendable (URLRequest?)->Void) {
-        completionHandler(nil)
-    }
-}
-
-enum RecipeDownloads {
-    static func fetch(_ text:String) async throws -> Data {
-        let url=try DeskRecipe.permittedDownload(text)
-        let cfg=URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest=18;cfg.timeoutIntervalForResource=22
-        cfg.httpShouldSetCookies=false;cfg.urlCache=nil
-        let session=URLSession(configuration:cfg,delegate:NoRecipeRedirect(),delegateQueue:nil)
-        defer {session.invalidateAndCancel()}
-        let (stream,response)=try await session.bytes(from:url)
-        guard let http=response as? HTTPURLResponse,http.statusCode==200,
-              http.expectedContentLength<=65_536 else {throw OneKitError.message("Recipe download rejected or too large.")}
-        var data=Data()
-        for try await b in stream {
-            if data.count>=65_536 {throw OneKitError.message("Recipe download is too large.")}
-            data.append(b)
-        }
-        return data
-    }
-}
-
 struct RecipeScreen: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var network: BoltNetwork
     @State private var urlText=""
     @State private var recipe:DeskRecipe?
     @State private var status=""
@@ -42,12 +16,16 @@ struct RecipeScreen: View {
         NavigationStack {
             Form {
                 Section("Get a recipe") {
+                    Button(network.mode == .auto ? "Switch to Offline" : "Switch to Auto",
+                           systemImage:network.mode == .auto ? "wifi.slash" : "wifi") {
+                        network.set(network.mode == .auto ? .offline : .auto)
+                    }
                     Text("Recipes use tools already installed in OneKit. They cannot add native code. Import from Files offline, or download a raw GitHub JSON file if you choose.")
                         .font(.footnote)
                     TextField("HTTPS raw GitHub URL",text:$urlText)
                         .autocorrectionDisabled().textInputAutocapitalization(.never).keyboardType(.URL)
                     Button("Download recipe",systemImage:"arrow.down.circle") {askDownload=true}
-                        .disabled(busy || urlText.isEmpty)
+                        .disabled(busy || urlText.isEmpty || network.mode == .offline)
                     Button("Import recipe from Files",systemImage:"doc") {pick=true}
                         .disabled(busy)
                     Button("Use sample recipe",systemImage:"sparkles") {
@@ -74,7 +52,7 @@ struct RecipeScreen: View {
             .confirmationDialog("Download this JSON recipe?",isPresented:$askDownload,titleVisibility:.visible) {
                 Button("Download") {download()}
                 Button("Cancel",role:.cancel){}
-            } message: {Text("OneKit will connect to the address you entered. It won’t run the recipe until you review it and tap Run.")}
+            } message: {Text("Bolt will connect to the address you entered. It won’t run the recipe until you review it and tap Run.")}
             .fileImporter(isPresented:$pick,allowedContentTypes:[.json]) { result in
                 do {
                     let file=try result.get();let access=file.startAccessingSecurityScopedResource()
@@ -95,7 +73,13 @@ struct RecipeScreen: View {
         busy=true; recipe=nil;status="Downloading…"
         Task {
             defer {busy=false}
-            do {open(try await RecipeDownloads.fetch(address))}
+            do {
+                let token = network.generation
+                let url = try DeskRecipe.permittedDownload(address)
+                let result = try await network.json(URLRequest(url:url),maxBytes:65_536)
+                guard network.generation == token else {throw CancellationError()}
+                open(result)
+            } catch is CancellationError {status = "Download stopped."}
             catch {status=error.localizedDescription}
         }
     }

@@ -1,0 +1,118 @@
+import Foundation
+import Combine
+
+private final class BoltNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
+}
+
+@MainActor
+final class BoltNetwork: ObservableObject {
+    private let gate: BoltConnectionGate
+    @Published private(set) var mode: BoltConnectionMode
+    @Published private(set) var generation = UUID()
+
+    init() {
+        let gate = BoltConnectionGate()
+        self.gate = gate
+        mode = gate.mode
+    }
+
+    func set(_ value: BoltConnectionMode) {
+        guard mode != value else { return }
+        gate.set(value)
+        mode = value
+        generation = UUID()
+    }
+
+    func json(_ request: URLRequest, maxBytes: Int) async throws -> Data {
+        guard mode == .auto else { throw BoltConnectionError.offline }
+        guard let url = request.url, url.scheme == "https",
+              url.user == nil, url.password == nil, url.port == nil,
+              ["raw.githubusercontent.com","en.wikipedia.org"].contains(url.host?.lowercased() ?? ""),
+              maxBytes > 0, maxBytes <= 65_536 else { throw BoltConnectionError.response }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 7
+        config.timeoutIntervalForResource = 10
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
+        let session = URLSession(configuration:config,delegate:BoltNoRedirect(),delegateQueue:nil)
+        defer { session.invalidateAndCancel() }
+        let token = try gate.begin { session.invalidateAndCancel() }
+        defer { gate.end(token) }
+        do {
+            let (stream, response) = try await session.bytes(for:request)
+            try gate.assertCurrent(token)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.expectedContentLength <= Int64(maxBytes) else { throw BoltConnectionError.response }
+            var bytes = Data()
+            for try await byte in stream {
+                if bytes.count >= maxBytes { throw BoltConnectionError.response }
+                bytes.append(byte)
+            }
+            try gate.assertCurrent(token)
+            return bytes
+        } catch {
+            try gate.assertCurrent(token)
+            throw error
+        }
+    }
+}
+
+struct BoltReference: Identifiable, Sendable {
+    let id: Int
+    let title: String
+    let excerpt: String
+    let url: URL
+}
+
+enum BoltReferenceSearch {
+    private struct Reply: Decodable {
+        struct Query: Decodable {
+            struct Page: Decodable {
+                let pageid: Int
+                let ns: Int
+                let index: Int?
+                let title: String
+                let extract: String?
+            }
+            let pages: [Page]
+        }
+        let query: Query?
+    }
+
+    @MainActor
+    static func lookup(_ text: String, through network: BoltNetwork) async throws -> [BoltReference] {
+        let q = text.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !q.isEmpty, q.count <= 350 else { throw BoltConnectionError.response }
+        var route = URLComponents()
+        route.scheme = "https"
+        route.host = "en.wikipedia.org"
+        route.path = "/w/api.php"
+        route.queryItems = [("action","query"),("generator","search"),("gsrnamespace","0"),
+                            ("gsrsearch",q),("gsrlimit","4"),("prop","extracts"),("exintro","1"),
+                            ("explaintext","1"),("exchars","700"),("format","json"),("formatversion","2")]
+            .map { URLQueryItem(name:$0.0,value:$0.1) }
+        guard let url = route.url else { throw BoltConnectionError.response }
+        var request = URLRequest(url:url)
+        request.setValue("BoltReframe/0.1.3 (https://github.com/R347H4CK3R/Bolt-Reframe)",forHTTPHeaderField:"User-Agent")
+        request.setValue("application/json",forHTTPHeaderField:"Accept")
+        return try decode(await network.json(request,maxBytes:65_536))
+    }
+
+    static func decode(_ bytes: Data) throws -> [BoltReference] {
+        let response = try JSONDecoder().decode(Reply.self,from:bytes)
+        let pages = response.query?.pages ?? []
+        return Array(pages.sorted { ($0.index ?? .max) < ($1.index ?? .max) }.compactMap { page -> BoltReference? in
+            guard page.ns == 0, page.pageid > 0,
+                  let info = page.extract?.trimmingCharacters(in:.whitespacesAndNewlines), !info.isEmpty,
+                  let url = URL(string:"https://en.wikipedia.org/?curid=\(page.pageid)") else { return nil }
+            return BoltReference(id:page.pageid,title:String(page.title.prefix(120)),
+                                 excerpt:String(info.prefix(510)),url:url)
+        }.prefix(3))
+    }
+}
