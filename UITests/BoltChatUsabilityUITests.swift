@@ -40,8 +40,17 @@ final class BoltChatUsabilityUITests: XCTestCase {
         let export = app.buttons["bolt-export-chat"].firstMatch
         XCTAssertTrue(export.waitForExistence(timeout: 10))
         export.tap()
-        let save = app.buttons["Save"].firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 12), "Export must open iOS Files")
+        let preview = app.staticTexts["bolt-export-preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 12), "Export must open its transcript preview")
+        XCTAssertTrue(preview.label.contains(query), "Export must contain the reopened transcript")
+        let saveToFiles = app.buttons["bolt-export-save-files"]
+        XCTAssertTrue(saveToFiles.isHittable)
+        saveToFiles.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Move", "Copy"])).firstMatch
+        let outside = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Move", "Copy"])).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 8) || outside.waitForExistence(timeout: 4),
+                      "Save to Files must open the system document picker")
         let files = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         files.name = "Bolt-021-Files-Export"
         files.lifetime = .keepAlways

@@ -1,0 +1,13 @@
+# Bolt Studio: photo to shot to clip
+
+## Direction
+One Studio with three steps: Create, Remix, Storyboard. Use the editing ideas described in OpenAI's original [Sora launch](https://openai.com/index/sora-is-here/), reusable visual references from [Runway Gen-4 References](https://help.runwayml.com/hc/en-us/articles/40042718905875-Creating-with-Gen-4-Image-References), and nondestructive editing rather than a copy of their interfaces or a dependency on their subscriptions.
+
+## Release sequencing
+1. v0.2.1 candidate: local procedural stills and exact chat prompt handoff, deterministic variants, saved shot order/durations, timed still preview, PNG contact sheet. Keep the Offline artwork label. A contact sheet is not a video.
+2. Native moving storyboard: import a photo through the limited Photos picker or reuse a Studio still; per-shot hold, pan or push, cut/safe-area framing; render real H.264 MP4 with AVFoundation, cancel, clean partial files, and share through Files. One frame at a time, initially cap to existing 36 seconds and 720p. Landscape/vertical/square. No generative motion or audio claim. Accept only when an exported fixture actually decodes, has expected duration and dimensions, changes frame pixels for a motion preset, and offline UI reaches Save.
+3. Evaluate true AI images on iPhone with Apple Core ML Stable Diffusion as a separate opt-in model pack. Benchmark while the chat model is unloaded; do not bundle unmeasured weights, claim a memory ceiling, or require payment. Compare reusable references, masking/inpainting, and seed locking against actual candidate model support; a picker alone is not reference conditioning.
+4. True image-to-video and text-to-video use a separate opt-in backend only after a real constrained run proves viability on Chris's laptop or another authorized machine. Show exactly what asset is being sent and to which configured machine. No credentials in the IPA; no automatic paid calls; no public service exposure, and no autonomous tool or model installs. Keep offline editing and MP4 export fully usable when the backend is absent.
+
+## Chat retention
+No subscription, daily turn limit, or fixed number of saved chats. Inference receives a short recent window plus relevant memory, not the full disk history. The existing 16 MiB single-transcript save guard remains until it can be migrated without loss to paged/indexed history. Never silently drop turns. Verify old archives remain readable, reopen/export includes the earliest and latest turns, data stays private, and disk failures are visible. No changes to the existing catalog until the next build passes its gates.

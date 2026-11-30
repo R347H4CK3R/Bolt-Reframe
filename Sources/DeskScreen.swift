@@ -136,7 +136,8 @@ struct DeskScreen: View {
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("bolt-run-script")
                     if !output.isEmpty {
-                        LabeledContent("Output") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Output").font(.caption).foregroundStyle(.secondary)
                             Text(output).font(.body.monospaced()).textSelection(.enabled)
                                 .accessibilityIdentifier("bolt-script-output")
                         }

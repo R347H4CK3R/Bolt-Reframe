@@ -453,10 +453,7 @@ struct ChatScreen: View {
     @State private var historyLimit = 8
     @State private var pendingHistoryDelete: BoltChatHistory.Session?
     @State private var showDeleteChatConfirmation = false
-    @State private var chatExport: BoltChatFile?
-    @State private var showChatExport = false
-    @State private var exportIssue: String?
-    @State private var showExportIssue = false
+    @State private var chatExport: ChatExportDraft?
     @State private var showVoiceCorrection = false
     @State private var correctionDraft = ""
     @State private var showPicker = false
@@ -557,18 +554,8 @@ struct ChatScreen: View {
             case .failure(let error): state.status=error.localizedDescription
             }
         }
-        .fileExporter(isPresented: $showChatExport, document: chatExport,
-                      contentType: .plainText, defaultFilename: "Bolt Chat") { result in
-            chatExport = nil
-            if case .failure(let error) = result {
-                exportIssue = error.localizedDescription
-                showExportIssue = true
-            }
-        }
-        .alert("Could not export chat", isPresented: $showExportIssue) {
-            Button("OK", role: .cancel) { exportIssue = nil }
-        } message: {
-            Text(exportIssue ?? "Choose a writable folder in Files and try again.")
+        .sheet(item: $chatExport) { draft in
+            BoltChatExportView(document: draft.document)
         }
         .sheet(item: $chatAction) { request in
             switch request.action {
@@ -809,8 +796,7 @@ struct ChatScreen: View {
         })
         guard !transcript.isEmpty else { return }
         composing = false
-        chatExport = BoltChatFile(text: transcript)
-        showChatExport = true
+        chatExport = ChatExportDraft(document: BoltChatFile(text: transcript))
     }
 
     private var historySheet: some View {
