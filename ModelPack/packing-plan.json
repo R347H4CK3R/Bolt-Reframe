@@ -1,0 +1,11 @@
+{
+  "oldBytes": 2497281120,
+  "oldSHA": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+  "newBytes": 2497282720,
+  "newSHA": "430e67300a501e31fa0a1a7d458d271c119c20ff2f35e92428619b72d2b6f018",
+  "count": 42,
+  "metadataEnd": 5933745,
+  "tableEnd": 5957214,
+  "dataStart": 5957216,
+  "alignment": 32
+}

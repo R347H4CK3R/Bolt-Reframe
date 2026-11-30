@@ -1,0 +1,350 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import UIKit
+
+@main
+struct BoltApp: App {
+    var body: some Scene {
+        WindowGroup {
+            TabView {
+                ChatScreen().tabItem { Label("Assistant",systemImage:"bolt.fill") }
+                LearnScreen().tabItem { Label("Learn",systemImage:"chart.line.uptrend.xyaxis") }
+                BoltToolbox().tabItem { Label("Toolbox",systemImage:"square.grid.2x2.fill") }
+            }
+            .tint(Color(red:0.49,green:0.72,blue:1))
+            .preferredColorScheme(.dark)
+        }
+    }
+}
+
+private struct Bubble: Identifiable {
+    let id = UUID()
+    let mine: Bool
+    let text: String
+    var trace: [ToolEvent] = []
+}
+
+@MainActor
+private final class ChatState: ObservableObject {
+    @Published var entries: [Bubble] = []
+    @Published var input = ""
+    @Published var busy = false
+    @Published var importing = false
+    @Published var hasModel = false
+    @Published var status = "Ready when you are."
+    private var recent: [(String,String)] = []
+    private var task: Task<Void,Never>?
+    private let model = LocalModel()
+
+    func refresh() {
+        hasModel = (try? Storage.activeModel()) != nil
+    }
+    func prompt(_ replacement: String? = nil) {
+        let text = (replacement ?? input).trimmingCharacters(in:.whitespacesAndNewlines)
+        guard hasModel, !busy, !importing, !text.isEmpty else { return }
+        guard text.count <= 850 else { status = "Keep this first version to 850 characters per request.";return }
+        input = ""
+        entries.append(Bubble(mine:true,text:text))
+        busy = true
+        status = "Working on your iPhone…"
+        let context = recent
+        task = Task {
+            defer { busy = false; task = nil }
+            do {
+                guard let active=try Storage.activeModel() else { throw OneKitError.message("Model not available.") }
+                let reply = try await model.answer(text,file:active,workspace:Storage.workspace(),prior:context)
+                try Task.checkCancellation()
+                entries.append(Bubble(mine:false,text:reply.text,trace:reply.trace))
+                recent = [(text,reply.text)]
+                status = reply.embeddedToolCount.map { "Offline · \($0) bundled tools · \(reply.trace.count) used" }
+                    ?? "Offline · \(reply.trace.count) tool calls"
+            } catch is CancellationError { status = "Stopped." }
+            catch { status = error.localizedDescription }
+        }
+    }
+    private struct CheckFixture: Decodable {
+        let tool:String
+        let args:[String:String]
+        let expected:String
+    }
+    func checkModel(full:Bool) {
+        guard hasModel,!busy,!importing else {return}
+        busy=true;status="Testing the on-device model…"
+        task=Task {
+            defer {busy=false;task=nil}
+            do {
+                guard let active=try Storage.activeModel(),
+                      let source=Bundle.main.url(forResource:"model-tool-fixtures",withExtension:"json") else {
+                    throw OneKitError.message("Model or test fixtures not available.")
+                }
+                let root=FileManager.default.temporaryDirectory.appendingPathComponent("OneKitCheck-"+UUID().uuidString)
+                let work=root.appendingPathComponent("ImportedText",isDirectory:true)
+                defer {try? FileManager.default.removeItem(at:root)}
+                try FileManager.default.createDirectory(at:work,withIntermediateDirectories:true)
+                try Data("Valve label: east service inlet.\nCheck fixture after valve placement.\n".utf8)
+                    .write(to:work.appendingPathComponent("pump-room-demo.txt"))
+                try ToolCore(folder:work).desk.saveFromUser("Pump memo","Use chalk.")
+                let all=try JSONDecoder().decode([CheckFixture].self,from:Data(contentsOf:source))
+                let cases=full ? all : all.filter {["calculate","convert_units","desk_run_program"].contains($0.tool)}
+                var lines:[String]=[]
+                var traces:[ToolEvent]=[]
+                for (index,fixture) in cases.enumerated() {
+                    try Task.checkCancellation()
+                    status="Test \(index+1) of \(cases.count): \(fixture.tool)"
+                    let json=try JSONSerialization.data(withJSONObject:fixture.args,options:[.sortedKeys,.withoutEscapingSlashes])
+                    let prompt="Call the \(fixture.tool) tool with exactly these string arguments: \(String(decoding:json,as:UTF8.self)). Use its tool result to answer."
+                    do {
+                        let answer=try await model.answer(prompt,file:active,workspace:work,prior:[])
+                        let match=answer.trace.first?.name==fixture.tool && answer.trace.first?.success==true
+                            && answer.trace.first?.output.contains(fixture.expected)==true
+                        lines.append((match ? "PASS " : "FAIL ")+fixture.tool)
+                        traces+=Array(answer.trace.prefix(1))
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        lines.append("FAIL "+fixture.tool+": "+error.localizedDescription)
+                    }
+                }
+                let passes=lines.filter{$0.hasPrefix("PASS ")}.count
+                entries.append(Bubble(mine:false,text:"\(passes) of \(cases.count) passed.\n"+lines.joined(separator:"\n"),trace:traces))
+                status="Local check complete."
+            } catch is CancellationError {status="Test stopped."}
+            catch {status=error.localizedDescription}
+        }
+    }
+    func cancel() { task?.cancel() }
+    func memoryWarning() {
+        cancel()
+        status = "iOS requested memory back. The model will reload on your next message."
+        Task { await model.unload() }
+    }
+    func imported(_ urls: [URL], modelFile: Bool) {
+        guard !busy,!importing else { return }
+        importing = true
+        status = modelFile ? "Preparing the offline model and tools. Keep Bolt open." : "Copying approved text files…"
+        Task {
+            defer { importing=false;refresh() }
+            do {
+                if modelFile, let file=urls.first {
+                    await model.unload()
+                    try await Task.detached(priority:.userInitiated) { try Storage.importModel(file) }.value
+                    status = "Model imported. It will load on your first message."
+                    recent = []
+                } else if !modelFile {
+                    let n = try await Task.detached(priority:.userInitiated) { try Storage.importText(urls) }.value
+                    status = "\(n) text files copied. Originals were not changed."
+                }
+            } catch { status = error.localizedDescription }
+        }
+    }
+    func sample() {
+        do { try Storage.loadSample();status = "Sample added. Try searching for “east service inlet”." }
+        catch { status = error.localizedDescription }
+    }
+    func newChat() { guard !busy else { return }; entries=[];recent=[];status="New chat." }
+}
+
+struct ChatScreen: View {
+    @StateObject private var state = ChatState()
+    @State private var showPicker = false
+    @State private var modelPicker = true
+    @State private var showTools = false
+    @State private var showDesk = false
+    @State private var showRecipes = false
+    private let accent = Color(red:0.49,green:0.72,blue:1)
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment:.leading,spacing:12) {
+                banner
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:15) {
+                            if state.entries.isEmpty {
+                                intro
+                            }
+                            ForEach(state.entries) { item in
+                                message(item)
+                            }
+                            if state.busy { ProgressView("Generating on this iPhone").tint(accent) }
+                            Color.clear.frame(height:1).id("latest")
+                        }
+                        .padding(.horizontal,18)
+                    }
+                    .onChange(of:state.entries.count) { _,_ in proxy.scrollTo("latest",anchor:.bottom) }
+                }
+                composer
+            }
+            .background {
+                LinearGradient(colors:[Color(red:0.10,green:0.17,blue:0.32),Color(red:0.04,green:0.07,blue:0.14)],
+                               startPoint:.topTrailing,endPoint:.bottomLeading)
+                    .ignoresSafeArea()
+            }
+            .navigationTitle("Bolt")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.topBarTrailing) {
+                    Menu {
+                        Button("Import model",systemImage:"cpu") { openPicker(true) }
+                        Button("Import text files",systemImage:"doc.on.doc") { openPicker(false) }
+                        Button("Add sample file",systemImage:"folder.badge.plus",action:state.sample)
+                        Button("Virtual desk",systemImage:"terminal") { showDesk=true }
+                        Button("Tool recipes",systemImage:"tray.and.arrow.down") {showRecipes=true}
+                        Button("Quick model check",systemImage:"checkmark.circle") {state.checkModel(full:false)}
+                            .disabled(!state.hasModel || state.busy || state.importing)
+                        Button("Test all 35 tools",systemImage:"list.bullet.clipboard") {state.checkModel(full:true)}
+                            .disabled(!state.hasModel || state.busy || state.importing)
+                        Button("See tool list",systemImage:"wrench.and.screwdriver") { showTools=true }
+                        Button("New chat",systemImage:"square.and.pencil",action:state.newChat)
+                    } label: { Image(systemName:"ellipsis.circle").accessibilityLabel("Tools and setup") }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .tint(accent)
+        .fileImporter(isPresented:$showPicker,allowedContentTypes:modelPicker ? [UTType(filenameExtension:"gguf") ?? .data] : [.item],allowsMultipleSelection:!modelPicker) { result in
+            switch result {
+            case .success(let urls): state.imported(urls,modelFile:modelPicker)
+            case .failure(let error): state.status=error.localizedDescription
+            }
+        }
+        .sheet(isPresented:$showTools) { toolsSheet }
+        .sheet(isPresented:$showDesk) { DeskScreen() }
+        .sheet(isPresented:$showRecipes) { RecipeScreen() }
+        .onAppear(perform:state.refresh)
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in state.memoryWarning() }
+    }
+
+    private var banner: some View {
+        HStack(alignment:.top,spacing:11) {
+            Image(systemName:state.hasModel ? "checkmark.shield.fill" : "cpu")
+                .font(.title2).foregroundStyle(accent).accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:4) {
+                Text(state.hasModel ? "One local model" : "Add your offline model")
+                    .font(.headline)
+                Text(state.status)
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if state.importing { ProgressView().tint(accent).accessibilityLabel("Copying files") }
+        }
+        .padding(15)
+        .background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:18))
+        .padding(.horizontal,18)
+        .accessibilityElement(children:.combine)
+    }
+
+    private var intro: some View {
+        VStack(alignment:.leading,spacing:15) {
+            Image(systemName:"bolt.fill").font(.system(size:38)).foregroundStyle(accent).accessibilityHidden(true)
+            Text("Think local.\nWork faster.").font(.system(.largeTitle,design:.rounded).bold())
+            Text("Chat, work with text files, and do real calculations. No account or internet required. Qwen is included in the bundled build.")
+                .foregroundStyle(.secondary)
+            if !state.hasModel {
+                Button("Import GGUF from Files",systemImage:"square.and.arrow.down") { openPicker(true) }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Button("Try a calculation") { state.prompt("Use calculate to add 0.1 and 0.2 exactly.") }.buttonStyle(.bordered)
+            }
+        }
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .padding(20)
+    }
+
+    private func message(_ item: Bubble) -> some View {
+        VStack(alignment:item.mine ? .trailing : .leading,spacing:8) {
+            Text(item.mine ? "You" : "Bolt").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(item.text).textSelection(.enabled).frame(maxWidth:.infinity,alignment:item.mine ? .trailing : .leading)
+            ForEach(item.trace) { event in
+                DisclosureGroup {
+                    Text(event.output).font(.footnote.monospaced()).textSelection(.enabled)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                } label: {
+                    Label(event.name,event.success ? "checkmark.circle" : "exclamationmark.circle")
+                }
+                .font(.caption).foregroundStyle(accent)
+            }
+        }
+        .padding(14)
+        .background(item.mine ? accent.opacity(0.13) : Color.white.opacity(0.08),
+                    in:RoundedRectangle(cornerRadius:19))
+        .padding(.leading,item.mine ? 32 : 0)
+        .padding(.trailing,item.mine ? 0 : 24)
+    }
+
+    private var composer: some View {
+        HStack(alignment:.bottom,spacing:10) {
+            TextField("Ask Bolt",text:$state.input,axis:.vertical)
+                .lineLimit(1...4)
+                .padding(12)
+                .background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
+                .disabled(!state.hasModel || state.importing)
+            Button {
+                if state.busy { state.cancel() } else { state.prompt() }
+            } label: {
+                Image(systemName:state.busy ? "stop.fill" : "arrow.up")
+                    .font(.title3.bold()).frame(width:44,height:44)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityLabel(state.busy ? "Stop generating" : "Send message")
+            .disabled(!state.busy && (!state.hasModel || state.importing || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
+        }
+        .padding(.horizontal,18)
+        .padding(.bottom,8)
+    }
+
+    private var toolsSheet: some View {
+        NavigationStack {
+            List {
+                LabeledContent("List files",value:"See text imported into Bolt")
+                LabeledContent("Read",value:"Show the text in an imported file")
+                LabeledContent("Search",value:"Find text and line numbers")
+                LabeledContent("Preview edits",value:"Compare proposed changes")
+                LabeledContent("Format JSON",value:"Make data easier to read")
+                LabeledContent("Summarize CSV",value:"Count rows and identify columns")
+                LabeledContent("Calculate",value:"Use real decimal arithmetic")
+                LabeledContent("Text stats",value:"Count words, lines, and characters")
+                LabeledContent("Sort and deduplicate",value:"Reorder lines or remove repeats")
+                LabeledContent("Find and replace",value:"Preview a text replacement")
+                LabeledContent("Base64",value:"Encode or decode UTF-8 text")
+                LabeledContent("Inspect URL",value:"Read the parts without connecting")
+                LabeledContent("CSV to JSON",value:"Convert a table to structured data")
+                LabeledContent("Unit converter",value:"Length, weight, volume, pressure, time, temperature")
+                LabeledContent("Date math",value:"Add days or calculate the gap between dates")
+                LabeledContent("Inspect JSON",value:"List keys or compact a document")
+                LabeledContent("Markdown outline",value:"Extract headings")
+                LabeledContent("Filter lines",value:"Keep lines matching a phrase")
+                LabeledContent("Links and percent encoding",value:"Extract URLs or encode/decode text without opening sites")
+                LabeledContent("Virtual desk",value:"Private notes and a small offline guest CPU")
+                LabeledContent("Text and tables",value:"Number lines, clean whitespace, get JSON keys and CSV columns")
+                LabeledContent("Timers and names",value:"Format elapsed seconds and generate URL-friendly names")
+            }
+            .navigationTitle("On-device tools")
+        }
+        .presentationDetents([.medium,.large])
+    }
+    private func openPicker(_ model: Bool) {
+        guard !state.busy,!state.importing else { return }
+        modelPicker=model
+        showPicker=true
+    }
+}
+
+
+private struct BoltToolbox: View {
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Local workspaces") {
+                    NavigationLink { DeskScreen() } label: { Label("Virtual desk",systemImage:"note.text") }
+                    NavigationLink { RecipeScreen() } label: { Label("Tool recipes",systemImage:"shippingbox") }
+                }
+                Section("Runs on this iPhone") {
+                    Label("35 built-in tools, no laptop required",systemImage:"iphone")
+                    Label("Training and reports are separate",systemImage:"lock.shield")
+                }
+            }
+            .navigationTitle("Toolbox")
+        }
+    }
+}

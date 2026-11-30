@@ -1,0 +1,37 @@
+Live Linux CPU calls against exact 35-tool bundled Qwen GGUF. Explicitly named tool fixtures; no native Apple runtime tested.
+PASS list_files
+PASS read_text
+PASS search_text
+PASS preview_diff
+PASS format_json
+PASS summarize_csv
+PASS calculate
+PASS text_stats
+PASS sort_lines
+PASS dedupe_lines
+PASS replace_text
+PASS base64_encode
+PASS base64_decode
+PASS parse_url
+PASS csv_to_json
+PASS convert_units
+PASS add_days
+PASS date_difference
+PASS json_keys
+PASS minify_json
+PASS markdown_headings
+PASS filter_lines
+PASS extract_urls
+PASS uri_encode
+PASS uri_decode
+PASS desk_list_notes
+PASS desk_read_note
+PASS desk_preview_note
+PASS desk_run_program
+PASS line_numbers
+PASS normalize_whitespace
+PASS json_get
+PASS csv_column
+PASS seconds_hms
+PASS create_slug
+RESULT 35/35 exact packed-model tool calls

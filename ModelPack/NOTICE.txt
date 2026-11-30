@@ -1,0 +1,6 @@
+This OneKit GGUF is a modified distribution of Qwen/Qwen3-4B-Instruct-2507, using the public Q4_K_M quantization published by Unsloth. Licensed under Apache License 2.0 (see Qwen-APACHE-2.0.txt).
+
+OneKit modification: a declarative list of 35 tool names and argument keys in the onekit.tools.v1 GGUF metadata field. The tensor bytes, tensor table, tokenizer and original model metadata are unchanged. No fine-tuning was performed. Tools are implemented in the accompanying OneKit app, not executable content in the GGUF.
+
+Base: https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/blob/1872720/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+Origin: https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507
