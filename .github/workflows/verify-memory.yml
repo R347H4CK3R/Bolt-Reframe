@@ -34,6 +34,16 @@ jobs:
           plist=build/derived/Build/Products/Release-iphoneos/Bolt.app/Info.plist
           test "$(/usr/libexec/PlistBuddy -c 'Print UIBackgroundModes:0' "$plist")" = fetch
           test "$(/usr/libexec/PlistBuddy -c 'Print BGTaskSchedulerPermittedIdentifiers:0' "$plist")" = com.nickel.boltreframe.memory-refresh
+  ui:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe'
+    runs-on: macos-15
+    needs: verify
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d6fcc14bc2849c2d738eb633cf209d4bf9114ff1
+      - run: brew install xcodegen
       - name: Test the actual Memory tab and retain a preview
         shell: bash
         run: |
