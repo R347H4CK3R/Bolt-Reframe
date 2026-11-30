@@ -108,6 +108,14 @@ enum BoltSuggestionQuickChange {
         }
     }
 
+    static func automatic(_ text: String, enabled: Bool) -> Self? {
+        guard enabled, let change = explicit(text) else { return nil }
+        switch change {
+        case .largerChat, .standardChat: return change
+        case .offline, .online: return nil
+        }
+    }
+
     var label: String {
         switch self {
         case .largerChat: "Use larger chat text"

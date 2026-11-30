@@ -23,6 +23,10 @@ struct SuggestionsChecks {
         precondition(reopened.drafts[0].sharedText == "Bolt suggestion: Add a feature\n\n" + opaque)
         precondition(BoltSuggestionQuickChange.explicit("Make chat text bigger.")?.label == "Use larger chat text")
         precondition(BoltSuggestionQuickChange.explicit("go offline; erase files") == nil)
+        precondition(BoltSuggestionQuickChange.automatic("make chat text bigger", enabled:false) == nil)
+        precondition(BoltSuggestionQuickChange.automatic("make chat text bigger", enabled:true)?.label == "Use larger chat text")
+        precondition(BoltSuggestionQuickChange.automatic("go online", enabled:true) == nil)
+        precondition(BoltSuggestionQuickChange.automatic("go offline", enabled:true) == nil)
         try store.add(.feature, text: "Add a new test", acceptance: "Open it after relaunch.", at: Date())
         let checked = try BoltSuggestionStore.open(file).drafts[0]
         precondition(checked.implementationRequest.contains("How to verify: Open it after relaunch."))

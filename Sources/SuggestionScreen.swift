@@ -3,6 +3,8 @@ import SwiftUI
 
 struct SuggestionScreen: View {
     @EnvironmentObject private var network: BoltNetwork
+    @AppStorage("bolt.suggestions.autoLocal") private var autoLocal = false
+    @AppStorage("bolt.suggestions.lastLocalChange") private var lastLocalChange = ""
     @AppStorage("bolt.chat.largeText") private var largeChatText = BoltCandidateDefaults.largeChatText
     @State private var store: BoltSuggestionStore?
     @State private var kind = BoltSuggestionKind.feature
@@ -38,12 +40,17 @@ struct SuggestionScreen: View {
             }
 
             Section {
+                Toggle("Apply supported improvements automatically", isOn: $autoLocal)
+                    .accessibilityIdentifier("bolt-suggestions-auto-local")
+                if !lastLocalChange.isEmpty {
+                    LabeledContent("Last local change", value: lastLocalChange)
+                }
                 Toggle("Larger chat text", isOn: $largeChatText)
                     .accessibilityIdentifier("bolt-large-chat-text")
             } header: {
                 Text("Change now")
             } footer: {
-                Text("Applies immediately to chat messages. You can turn it off anytime.")
+                Text("Auto-apply is off by default. When enabled, saving a matching request can change chat text size. Network settings, downloads, and new builds are never changed automatically.")
             }
 
             Section {
@@ -107,11 +114,13 @@ struct SuggestionScreen: View {
     private func save() {
         guard var next = store else { return }
         do {
+            let quickChange = BoltSuggestionQuickChange.automatic(text, enabled: autoLocal)
             try next.add(kind, text: text, acceptance: acceptance, at: Date())
             store = next
             text = ""
             acceptance = ""
-            feedback = "Saved on this iPhone."
+            if let quickChange { apply(quickChange) }
+            else { feedback = "Saved on this iPhone." }
         } catch { feedback = error.localizedDescription }
     }
 
@@ -122,6 +131,7 @@ struct SuggestionScreen: View {
         case .offline: network.set(.offline)
         case .online: network.set(.auto)
         }
+        lastLocalChange = change.label
         feedback = "Updated on this iPhone. You can change it back anytime."
     }
 
