@@ -23,20 +23,27 @@ final class BoltMemoryUITests: XCTestCase {
         XCTAssertTrue(memoryTab.waitForExistence(timeout:10))
         memoryTab.tap()
         XCTAssertTrue(app.staticTexts[example].waitForExistence(timeout:10))
-        XCTAssertTrue(app.staticTexts["Daily public checks"].exists)
+        let publicEditor=app.textFields["bolt-public-source-editor"]
+        if !publicEditor.isHittable {app.swipeUp()}
+        XCTAssertTrue(publicEditor.waitForExistence(timeout:10))
+        if !app.staticTexts[example].isHittable {app.swipeDown()}
         let image=XCTAttachment(screenshot:XCUIScreen.main.screenshot())
-        image.name="Bolt-Memory-0.1.8"
+        image.name="Bolt-Memory-0.1.8-build10"
         image.lifetime = .keepAlways
         add(image)
-        let edit=app.buttons["Edit"]
-        XCTAssertTrue(edit.exists)
-        edit.tap()
-        let remove=app.buttons.containing(NSPredicate(format:"label BEGINSWITH[c] %@", "Delete")).firstMatch
-        if remove.waitForExistence(timeout:3) {
-            remove.tap()
-            let confirm=app.buttons["Delete"].firstMatch
-            if confirm.exists {confirm.tap()}
-        }
-        XCTAssertTrue(app.staticTexts[example].waitForNonExistence(timeout:8))
+        let remove=app.buttons["bolt-delete-note"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout:10))
+        remove.tap()
+        let confirm=app.alerts.buttons["Delete note"]
+        XCTAssertTrue(confirm.waitForExistence(timeout:6))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts[example].waitForNonExistence(timeout:10))
+        app.terminate()
+        app.launch()
+        let restoredMemoryTab=app.tabBars.buttons["Memory"]
+        XCTAssertTrue(restoredMemoryTab.waitForExistence(timeout:10))
+        restoredMemoryTab.tap()
+        XCTAssertTrue(app.descendants(matching:.any)["bolt-memory-editor"].firstMatch.waitForExistence(timeout:10))
+        XCTAssertFalse(app.staticTexts[example].exists)
     }
 }

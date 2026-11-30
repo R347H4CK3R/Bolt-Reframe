@@ -41,8 +41,6 @@ jobs:
     timeout-minutes: 24
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: d6fcc14bc2849c2d738eb633cf209d4bf9114ff1
       - run: brew install xcodegen
       - name: Test the actual Memory tab and retain a preview
         shell: bash

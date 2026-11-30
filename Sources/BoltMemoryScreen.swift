@@ -86,6 +86,8 @@ struct BoltMemoryScreen: View {
     @State private var draft=""
     @State private var slug=""
     @State private var badSource=false
+    @State private var noteToDelete:UUID?
+    @State private var showingDeleteConfirmation=false
 
     var body:some View {
         NavigationStack {
@@ -98,9 +100,21 @@ struct BoltMemoryScreen: View {
                     }
                     .disabled(draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                     ForEach(memory.value?.notes ?? []) {note in
-                        VStack(alignment:.leading) {
-                            Text(note.text)
-                            Text(note.saved,style:.date).font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            VStack(alignment:.leading) {
+                                Text(note.text)
+                                Text(note.saved,style:.date).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength:12)
+                            Button {
+                                noteToDelete=note.id
+                                showingDeleteConfirmation=true
+                            } label: {
+                                Image(systemName:"trash").frame(width:44,height:44)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove note")
+                            .accessibilityIdentifier("bolt-delete-note")
                         }
                     }
                     .onDelete { offsets in
@@ -113,6 +127,7 @@ struct BoltMemoryScreen: View {
                   footer: {Text("Saved on this iPhone. Bolt can recall relevant notes in local chat. Web checks never receive these notes.")}
                 Section {
                     TextField("Public GitHub owner/repo",text:$slug)
+                        .accessibilityIdentifier("bolt-public-source-editor")
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     if badSource {Text("Use a public GitHub repository name, like owner/repo.").foregroundStyle(.orange)}
                     Button("Follow releases",systemImage:"plus") {
@@ -146,6 +161,15 @@ struct BoltMemoryScreen: View {
             }
             .navigationTitle("Memory")
             .toolbar {EditButton()}
+            .alert("Delete this private note?",isPresented:$showingDeleteConfirmation) {
+                Button("Cancel",role:.cancel) {noteToDelete=nil}
+                Button("Delete note",role:.destructive) {
+                    if let id=noteToDelete {memory.change {try $0.remove(id)}}
+                    noteToDelete=nil
+                }
+            } message: {
+                Text("This removes the note from Bolt on this iPhone.")
+            }
         }
     }
 }
