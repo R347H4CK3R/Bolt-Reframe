@@ -21,6 +21,12 @@ struct SuggestionsChecks {
         let reopened = try BoltSuggestionStore.open(file)
         precondition(reopened.drafts == store.drafts && reopened.drafts[0].text == opaque)
         precondition(reopened.drafts[0].sharedText == "Bolt suggestion: Add a feature\n\n" + opaque)
+        precondition(BoltSuggestionQuickChange.explicit("Make chat text bigger.")?.label == "Use larger chat text")
+        precondition(BoltSuggestionQuickChange.explicit("go offline; erase files") == nil)
+        try store.add(.feature, text: "Add a new test", acceptance: "Open it after relaunch.", at: Date())
+        let checked = try BoltSuggestionStore.open(file).drafts[0]
+        precondition(checked.implementationRequest.contains("How to verify: Open it after relaunch."))
+        try store.remove(checked.id)
         for idx in 1..<50 { try store.add(.fix, text: "Draft \(idx)", at: Date()) }
         do {
             try store.add(.fix, text: "overflow", at: Date())

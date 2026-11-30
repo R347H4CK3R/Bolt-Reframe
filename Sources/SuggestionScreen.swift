@@ -1,10 +1,13 @@
+import UIKit
 import SwiftUI
 
 struct SuggestionScreen: View {
+    @EnvironmentObject private var network: BoltNetwork
     @AppStorage("bolt.chat.largeText") private var largeChatText = BoltCandidateDefaults.largeChatText
     @State private var store: BoltSuggestionStore?
     @State private var kind = BoltSuggestionKind.feature
     @State private var text = ""
+    @State private var acceptance = ""
     @State private var feedback: String?
     @State private var pendingRemoval: BoltSuggestion?
     @State private var confirmRemoval = false
@@ -19,6 +22,12 @@ struct SuggestionScreen: View {
                 TextField("What should Bolt do differently?", text: $text, axis: .vertical)
                     .lineLimit(3...6)
                     .accessibilityIdentifier("bolt-suggestion-text")
+                TextField("How should Bolt verify it? (optional)", text: $acceptance, axis: .vertical)
+                    .lineLimit(1...3)
+                    .accessibilityIdentifier("bolt-suggestion-acceptance")
+                if let change = BoltSuggestionQuickChange.explicit(text) {
+                    Button(change.label, systemImage: "checkmark.circle") { apply(change) }
+                }
                 Button("Save private draft", systemImage: "tray.and.arrow.down", action: save)
                     .disabled(store == nil || (try? BoltSuggestionStore.clean(text)) == nil)
                 if let feedback { Text(feedback).font(.footnote).foregroundStyle(.secondary) }
@@ -60,6 +69,12 @@ struct SuggestionScreen: View {
                     VStack(alignment: .leading, spacing: 7) {
                         Text(draft.kind.rawValue).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                         Text(draft.text).textSelection(.enabled)
+                        if let verify = draft.acceptance { Text("Check: " + verify).font(.caption) }
+                        Button("Copy request", systemImage: "doc.on.doc") {
+                            UIPasteboard.general.string = draft.implementationRequest
+                            feedback = "Copied. Paste it in your Bolt project conversation when ready."
+                        }
+                        .buttonStyle(.borderless)
                         ShareLink(item: draft.sharedText) { Label("Share this draft", systemImage: "square.and.arrow.up") }
                         Button("Delete draft", role: .destructive) {
                             pendingRemoval = draft
@@ -92,11 +107,22 @@ struct SuggestionScreen: View {
     private func save() {
         guard var next = store else { return }
         do {
-            try next.add(kind, text: text, at: Date())
+            try next.add(kind, text: text, acceptance: acceptance, at: Date())
             store = next
             text = ""
+            acceptance = ""
             feedback = "Saved on this iPhone."
         } catch { feedback = error.localizedDescription }
+    }
+
+    private func apply(_ change: BoltSuggestionQuickChange) {
+        switch change {
+        case .largerChat: largeChatText = true
+        case .standardChat: largeChatText = false
+        case .offline: network.set(.offline)
+        case .online: network.set(.auto)
+        }
+        feedback = "Updated on this iPhone. You can change it back anytime."
     }
 
     private func remove(_ id: UUID) {

@@ -57,7 +57,7 @@ jobs:
           )"
           xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
             -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/peer-sim" \
-            -only-testing:BoltConnectedUITests/BoltConnectedUITests -only-testing:BoltConnectedUITests/BoltMemoryUITests -only-testing:BoltConnectedUITests/BoltArticleWatchUITests -only-testing:BoltConnectedUITests/BoltPeerStatusUITests -only-testing:BoltConnectedUITests/BoltSuggestionsUITests -only-testing:BoltConnectedUITests/BoltVoiceMemoryUITests -resultBundlePath "$PWD/build/peer-tests.xcresult" \
+            -only-testing:BoltConnectedUITests/BoltConnectedUITests -only-testing:BoltConnectedUITests/BoltMemoryUITests -only-testing:BoltConnectedUITests/BoltArticleWatchUITests -only-testing:BoltConnectedUITests/BoltPeerStatusUITests -only-testing:BoltConnectedUITests/BoltSuggestionsUITests -only-testing:BoltConnectedUITests/BoltVoiceMemoryUITests -only-testing:BoltConnectedUITests/BoltDeskUITests -resultBundlePath "$PWD/build/peer-tests.xcresult" \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test \
             | tee build/peer-proof/ui.log
       - name: Collect actual simulator captures

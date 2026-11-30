@@ -8,13 +8,23 @@ struct BoltApp: App {
     @StateObject private var network = BoltNetwork()
     @StateObject private var memory = BoltMemoryState()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var tab: BoltTab = .assistant
+
+    private enum BoltTab: Hashable { case assistant, desk, memory, learn, toolbox }
+
     var body: some Scene {
         WindowGroup {
-            TabView {
-                ChatScreen().tabItem { Label("Assistant",systemImage:"bolt.fill") }
-                BoltMemoryScreen().tabItem { Label("Memory",systemImage:"bookmark.fill") }
-                LearnScreen().tabItem { Label("Learn",systemImage:"chart.line.uptrend.xyaxis") }
-                BoltToolbox().tabItem { Label("Toolbox",systemImage:"square.grid.2x2.fill") }
+            TabView(selection: $tab) {
+                ChatScreen(openWorkspace: { tab = .desk })
+                    .tabItem { Label("Assistant", systemImage: "bolt.fill") }.tag(BoltTab.assistant)
+                DeskScreen()
+                    .tabItem { Label("Desk", systemImage: "terminal.fill") }.tag(BoltTab.desk)
+                BoltMemoryScreen()
+                    .tabItem { Label("Memory", systemImage: "bookmark.fill") }.tag(BoltTab.memory)
+                LearnScreen()
+                    .tabItem { Label("Learn", systemImage: "chart.line.uptrend.xyaxis") }.tag(BoltTab.learn)
+                BoltToolbox()
+                    .tabItem { Label("Toolbox", systemImage: "square.grid.2x2.fill") }.tag(BoltTab.toolbox)
             }
             .tint(Color(red:0.49,green:0.72,blue:1))
             .preferredColorScheme(.dark)
@@ -299,6 +309,9 @@ private final class ChatState: ObservableObject {
 }
 
 struct ChatScreen: View {
+    private let openWorkspace: () -> Void
+
+    init(openWorkspace: @escaping () -> Void = {}) { self.openWorkspace = openWorkspace }
     @AppStorage("bolt.chat.largeText") private var largeChatText = BoltCandidateDefaults.largeChatText
     @EnvironmentObject private var memory:BoltMemoryState
     @EnvironmentObject private var network: BoltNetwork
@@ -306,6 +319,7 @@ struct ChatScreen: View {
     @StateObject private var voice = BoltHandsFreeVoice()
     @Environment(\.scenePhase) private var voiceScene
     @State private var voiceScreenVisible = false
+    @FocusState private var composing: Bool
     @State private var showVoiceCorrection = false
     @State private var correctionDraft = ""
     @State private var showPicker = false
@@ -391,7 +405,7 @@ struct ChatScreen: View {
             }
         }
         .sheet(isPresented:$showTools) { toolsSheet }
-        .sheet(isPresented:$showDesk) { DeskScreen() }
+        .sheet(isPresented:$showDesk) { DeskScreen(showsClose: true) }
         .sheet(isPresented:$showRecipes) { RecipeScreen() }
         .sheet(isPresented:$showVoiceCorrection) {
             NavigationStack {
@@ -468,20 +482,36 @@ struct ChatScreen: View {
     }
 
     private var intro: some View {
-        VStack(alignment:.leading,spacing:15) {
-            Image(systemName:"bolt.fill").font(.system(size:38)).foregroundStyle(accent).accessibilityHidden(true)
-            Text("Think local.\nWork faster.").font(.system(.largeTitle,design:.rounded).bold())
-            Text("Chat, work with text files, and do real calculations. No account or internet required. Qwen is included in the bundled build.")
-                .foregroundStyle(.secondary)
-            if !state.hasModel {
-                Button("Import GGUF from Files",systemImage:"square.and.arrow.down") { openPicker(true) }
-                    .buttonStyle(.borderedProminent)
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Your private workspace", systemImage: "bolt.circle.fill")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
+            Text("What are we working on?")
+                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Talk it through, check a public source, or use your notes and tools in Desk.")
+                .font(.body).foregroundStyle(.secondary)
+            Divider()
+            Button("Open Virtual Desk", systemImage: "terminal", action: openWorkspace)
+                .tint(accent).buttonStyle(.borderedProminent).controlSize(.large)
+                .accessibilityIdentifier("bolt-open-desk")
+            if state.hasModel {
+                Button("Start a voice conversation", systemImage: "waveform", action: toggleVoice)
+                    .buttonStyle(.bordered).controlSize(.large)
+                    .disabled(voice.active || state.busy || state.importing)
             } else {
-                Button("Try a calculation") { state.prompt("Use calculate to add 0.1 and 0.2 exactly.") }.buttonStyle(.bordered)
+                Button("Import a model from Files", systemImage: "square.and.arrow.down") { openPicker(true) }
+                    .buttonStyle(.bordered).controlSize(.large)
             }
         }
-        .frame(maxWidth:.infinity,alignment:.leading)
-        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(22)
+        .background(
+            LinearGradient(colors: [accent.opacity(0.16), .white.opacity(0.04)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 26)
+        )
+        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.white.opacity(0.10)) }
     }
 
     private func message(_ item: Bubble) -> some View {
@@ -554,11 +584,13 @@ struct ChatScreen: View {
             .disabled(!voice.active && (!state.hasModel || state.busy || state.importing))
             TextField("Ask Bolt",text:$state.input,axis:.vertical)
                 .accessibilityIdentifier("bolt-question")
+                .focused($composing)
                 .lineLimit(1...4)
                 .padding(12)
                 .background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
                 .disabled(voice.active || state.importing)
             Button {
+                composing = false
                 state.research(through:network)
             } label: {
                 Image(systemName:network.mode == .auto ? "globe" : "wifi.slash")
@@ -568,6 +600,7 @@ struct ChatScreen: View {
             .accessibilityHint("In Auto, only the question is sent to Wikipedia.")
             .disabled(voice.active || state.busy || state.importing || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || state.input.count > 350)
             Button {
+                composing = false
                 if state.busy { if voice.active { voice.stop() }; state.cancel() } else { state.send(through:network,memories:memory.value?.relevant(to:state.input).map(\.text) ?? []) }
             } label: {
                 Image(systemName:state.busy ? "stop.fill" : "arrow.up")

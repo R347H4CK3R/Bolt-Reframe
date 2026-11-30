@@ -12,16 +12,25 @@ struct BoltSuggestion: Codable, Identifiable, Equatable, Sendable {
     let kind: BoltSuggestionKind
     let text: String
     let created: Date
+    let acceptance: String?
 
-    var sharedText: String { "Bolt suggestion: \(kind.rawValue)\n\n\(text)" }
+    var sharedText: String {
+        let body = "Bolt suggestion: \(kind.rawValue)\n\n\(text)"
+        return acceptance.map { body + "\n\nHow to verify: " + $0 } ?? body
+    }
+
+    var implementationRequest: String {
+        "Bolt request for the next update\n\n" + sharedText
+    }
 }
 
 enum BoltSuggestionError: LocalizedError {
-    case empty, tooLong, full, unsupportedData
+    case empty, tooLong, acceptanceTooLong, full, unsupportedData
     var errorDescription: String? {
         switch self {
         case .empty: "Write what you’d like Bolt to change."
         case .tooLong: "Keep this suggestion under 1,500 characters."
+        case .acceptanceTooLong: "Keep the test description under 600 characters."
         case .full: "You have 50 drafts. Remove one before saving another."
         case .unsupportedData: "Couldn’t open your drafts. Nothing was overwritten."
         }
@@ -59,10 +68,14 @@ struct BoltSuggestionStore: Sendable {
         return text
     }
 
-    mutating func add(_ kind: BoltSuggestionKind, text: String, at date: Date) throws {
+    mutating func add(_ kind: BoltSuggestionKind, text: String, acceptance: String? = nil, at date: Date) throws {
         let text = try Self.clean(text)
+        let check = acceptance?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (check?.count ?? 0) <= 600, (check?.utf8.count ?? 0) <= 2_400 else {
+            throw BoltSuggestionError.acceptanceTooLong
+        }
         guard drafts.count < 50 else { throw BoltSuggestionError.full }
-        try save([BoltSuggestion(id: UUID(), kind: kind, text: text, created: date)] + drafts)
+        try save([BoltSuggestion(id: UUID(), kind: kind, text: text, created: date, acceptance: check?.isEmpty == false ? check : nil)] + drafts)
     }
 
     mutating func remove(_ id: UUID) throws {
@@ -76,5 +89,31 @@ struct BoltSuggestionStore: Sendable {
         let bytes = try JSONEncoder().encode(Snapshot(schema: 1, drafts: items))
         try bytes.write(to: file, options: .atomic)
         drafts = items
+    }
+}
+
+enum BoltSuggestionQuickChange {
+    case largerChat, standardChat, offline, online
+
+    static func explicit(_ text: String) -> Self? {
+        let phrase = text.lowercased()
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
+        switch phrase {
+        case "make chat text larger", "make chat text bigger", "larger chat text": return .largerChat
+        case "use standard chat text", "restore normal chat text": return .standardChat
+        case "work offline", "go offline": return .offline
+        case "go online", "switch to auto": return .online
+        default: return nil
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .largerChat: "Use larger chat text"
+        case .standardChat: "Use standard chat text"
+        case .offline: "Work offline"
+        case .online: "Switch to Auto"
+        }
     }
 }

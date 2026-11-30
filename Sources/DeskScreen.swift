@@ -2,6 +2,7 @@ import UIKit
 import SwiftUI
 
 struct DeskScreen: View {
+    var showsClose = false
     @EnvironmentObject private var network: BoltNetwork
     @EnvironmentObject private var memory: BoltMemoryState
     @Environment(\.dismiss) private var dismiss
@@ -16,12 +17,29 @@ struct DeskScreen: View {
     @State private var selectedURL: String?
     @State private var reviewPlan: DeskRecipe?
     @State private var showPlanReview = false
+    @State private var showSaveResult = false
+    @State private var resultName = ""
+    @State private var resultToSave = ""
     @State private var urlRead: Task<Void, Never>?
     @State private var terminalSources: [BoltReference] = []
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Bolt’s workspace", systemImage: "terminal")
+                            .font(.title2.weight(.bold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Keep a note, run a command, or give Bolt a task.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Label(network.mode == .auto ? "Auto · web when requested" : "Offline · no web access",
+                              systemImage: network.mode == .auto ? "wifi" : "wifi.slash")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.cyan)
+                    }
+                    .padding(.vertical, 8)
+                }
                 Section("Private notes") {
                     TextField("Note name",text:$filename)
                     TextEditor(text:$bodyText).frame(minHeight:72).accessibilityLabel("Note contents")
@@ -54,6 +72,13 @@ struct DeskScreen: View {
                             .textSelection(.enabled)
                             .accessibilityIdentifier("bolt-terminal-output")
                     }
+                    if !terminalOutput.isEmpty && urlRead == nil {
+                        Button("Save output to notes", systemImage: "tray.and.arrow.down") {
+                            resultToSave = terminalOutput
+                            resultName = ""
+                            showSaveResult = true
+                        }
+                    }
                     ForEach(terminalSources) { source in Link(source.title, destination: source.url) }
                     if let selectedURL {
                         Button("Copy selected URL", systemImage: "doc.on.doc") {
@@ -84,7 +109,14 @@ struct DeskScreen: View {
                 }
             }
             .navigationTitle("Virtual Desk")
-            .toolbar {Button("Done") { dismiss() }}
+            .toolbar { if showsClose { Button("Done") { dismiss() } } }
+            .alert("Save terminal output", isPresented: $showSaveResult) {
+                TextField("New note name", text: $resultName)
+                Button("Cancel", role: .cancel) { resultToSave = "" }
+                Button("Save") { saveTerminalOutput() }
+            } message: {
+                Text("This creates a local note. Existing notes are not replaced.")
+            }
             .alert("Run local plan?", isPresented: $showPlanReview, presenting: reviewPlan) { recipe in
                 Button("Cancel", role: .cancel) { reviewPlan = nil }
                 Button("Run \(recipe.steps.count) steps") { runLocalPlan(recipe) }
@@ -97,6 +129,20 @@ struct DeskScreen: View {
             .onChange(of: bodyText) { _, _ in selectedURL = nil; stopReading() }
         }
     }
+    private func saveTerminalOutput() {
+        let text = resultToSave
+        resultToSave = ""
+        withDesk { desk in
+            let name = try DeskCore.noteName(resultName.trimmingCharacters(in: .whitespacesAndNewlines))
+            let existing = try desk.notes()
+            guard !existing.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
+                throw DeskURLTerminal.Error("A note with that name already exists. Choose a different name.")
+            }
+            try desk.saveFromUser(name, text)
+            status = "Output saved locally in " + name + "."
+        }
+    }
+
     private func stopReading() {
         guard let urlRead else { return }
         urlRead.cancel()
