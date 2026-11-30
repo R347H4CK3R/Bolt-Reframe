@@ -174,6 +174,30 @@ struct BoltMemory: Sendable {
         return Array(due.prefix(max(0, min(limit, 8))).map(\.pageID))
     }
 
+    enum PublicRefreshItem: Equatable, Sendable {
+        case release(PublicReleaseKey)
+        case article(Int64)
+    }
+
+    func publicRefreshBatch(at now: Date, limit: Int) -> [PublicRefreshItem] {
+        let capacity = min(max(0, limit), 8)
+        guard capacity > 0 else { return [] }
+        let releases = due(at: now, limit: capacity)
+        let wiki = dueArticles(at: now, limit: capacity)
+        if capacity == 1, let release = releases.first, let article = wiki.first {
+            let releaseAttempt = watches.first { $0.key == release }?.attempted ?? .distantPast
+            let articleAttempt = articles.first { $0.pageID == article }?.attempted ?? .distantPast
+            return releaseAttempt <= articleAttempt ? [.release(release)] : [.article(article)]
+        }
+        var batch: [PublicRefreshItem] = []
+        for index in 0..<max(releases.count, wiki.count) {
+            if index < releases.count { batch.append(.release(releases[index])) }
+            if index < wiki.count { batch.append(.article(wiki[index])) }
+            if batch.count >= capacity { break }
+        }
+        return Array(batch.prefix(capacity))
+    }
+
     func beginArticleCheck(_ pageID: Int64) -> ArticleCheck? {
         articles.first(where: { $0.pageID == pageID })?.check
     }

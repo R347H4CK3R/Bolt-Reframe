@@ -53,18 +53,25 @@ struct ArticleMemoryChecks {
         precondition(legacy.instanceID == nil)
         try state.recordArticle(rev, for: legacy, at: now)
         precondition(state.articles.first?.revisionID == 123)
-        // Current app builds the refresh batch using only the GitHub due list.
+        // A two-request iOS background batch reserves a spot for each due source type.
         let keys = ["alpha/test", "bravo/test", "charlie/test"].compactMap(PublicReleaseKey.init)
         precondition(keys.count == 3)
         for key in keys { try state.follow(key, now: now) }
         try state.followArticle(4001, at: now)
         try state.followArticle(4002, at: now)
-        let firstBatch = state.due(at: now, limit: 2).map(\.slug)
-        guard firstBatch == ["alpha/test", "wiki:4001"] else {
-            throw NSError(domain: "SourceRefreshBudget", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "A full GitHub queue excluded a due Wikipedia watch"
-            ])
-        }
+        precondition(state.publicRefreshBatch(at: now, limit: -99).isEmpty)
+        precondition(state.publicRefreshBatch(at: now, limit: 2) == [.release(keys[0]), .article(4001)])
+        precondition(state.publicRefreshBatch(at: now, limit: 8) == [.release(keys[0]), .article(4001), .release(keys[1]), .article(4002), .release(keys[2])])
+        guard let repoURL = URL(string: "https://github.com/alpha/test/releases/tag/v1") else { throw Failure.missingTicket }
+        try state.record(keys[0], tag: "v1", page: repoURL, now: now)
+        precondition(state.publicRefreshBatch(at: now, limit: 2) == [.release(keys[1]), .article(4001)])
+        try state.unfollow(keys[1])
+        try state.unfollow(keys[2])
+        precondition(state.publicRefreshBatch(at: now, limit: 1) == [.article(4001)])
+        precondition(state.publicRefreshBatch(at: now, limit: 2) == [.article(4001), .article(4002)])
+        for id in 4_010..<4_020 { try state.followArticle(Int64(id), at: now) }
+        precondition(state.publicRefreshBatch(at: now, limit: Int.max).count == 8)
+        print("PASS shared refresh budget, fair background slots, and single-source fill")
         print("PASS explicit follow, both legacy formats, due windows, and discard stale success and failure")
     }
 }
