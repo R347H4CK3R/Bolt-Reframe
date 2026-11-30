@@ -12,6 +12,10 @@ struct BoltStoryboardView: View {
     @State private var exportFile: BoardSheetFile?
     @State private var showExport = false
     @State private var error: String?
+    @State private var movieFormat: BoltMoviePlan.Format = .wide
+    @State private var movieTask: Task<Void, Never>?
+    @State private var movieProgress = 0.0
+    @State private var movieURL: URL?
 
     var body: some View {
         NavigationStack {
@@ -40,6 +44,26 @@ struct BoltStoryboardView: View {
                     }
                     if let error { Text(error).foregroundStyle(.orange).font(.footnote) }
                 }
+                Section("Make a clip") {
+                    Picker("Layout", selection: $movieFormat) {
+                        ForEach(BoltMoviePlan.Format.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .disabled(movieTask != nil)
+                    if let movieTask {
+                        ProgressView("Encoding MP4", value: movieProgress)
+                        Button("Cancel MP4 export", role: .cancel) { movieTask.cancel() }
+                    } else {
+                        Button("Render MP4", systemImage: "film") { renderMovie() }
+                            .disabled(board.shots.isEmpty || player != nil)
+                            .accessibilityIdentifier("bolt-render-mp4")
+                    }
+                    if let movieURL {
+                        ShareLink(item: movieURL) { Label("Share MP4", systemImage: "square.and.arrow.up") }
+                            .accessibilityIdentifier("bolt-share-mp4")
+                    }
+                    Text("A silent video made by moving the camera over your stills. Not AI-generated motion.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Section("Shots") {
                     if board.shots.isEmpty {
                         Text("Go back to Image Studio, create an image, and tap Add to storyboard.")
@@ -52,7 +76,12 @@ struct BoltStoryboardView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .onDisappear { stop() }
+            .onDisappear {
+                stop()
+                movieTask?.cancel()
+                if let movieURL { try? FileManager.default.removeItem(at: movieURL) }
+                movieURL = nil
+            }
             .fileExporter(isPresented: $showExport, document: exportFile,
                           contentType: .png, defaultFilename: "Bolt Storyboard") { result in
                 exportFile = nil
@@ -107,6 +136,34 @@ struct BoltStoryboardView: View {
         player?.cancel()
         player = nil
         nowPlaying = nil
+    }
+
+    private func renderMovie() {
+        guard movieTask == nil else { return }
+        let shots = board.shots
+        do {
+            let plan = try BoltMoviePlan(durations: shots.map(\.seconds), format: movieFormat)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Bolt-Storyboard-\(UUID().uuidString).mp4")
+            if let movieURL { try? FileManager.default.removeItem(at: movieURL) }
+            movieURL = nil
+            movieProgress = 0
+            error = nil
+            movieTask = Task { @MainActor in
+                defer { movieTask = nil }
+                do {
+                    try await BoltStoryboardMovie.write(plan, to: url, image: { index in
+                        scene(shots[index]).png().cgImage
+                    }, progress: { movieProgress = $0 })
+                    movieURL = url
+                } catch is CancellationError {
+                    error = "Video export cancelled."
+                } catch let failure {
+                    error = failure.localizedDescription
+                }
+            }
+        } catch let failure {
+            error = failure.localizedDescription
+        }
     }
 
     private func export() {

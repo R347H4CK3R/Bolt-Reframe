@@ -24,6 +24,8 @@ jobs:
           "$RUNNER_TEMP/bolt-chat-actions"
           swiftc -swift-version 6 Sources/BoltStoryboard.swift Tests/StoryboardChecks.swift -o "$RUNNER_TEMP/bolt-storyboard"
           "$RUNNER_TEMP/bolt-storyboard"
+          swiftc -swift-version 6 Sources/BoltMoviePlan.swift Tests/StoryboardMovieChecks.swift -o "$RUNNER_TEMP/bolt-storyboard-movie"
+          "$RUNNER_TEMP/bolt-storyboard-movie"
           swiftc -swift-version 6 Sources/BoltStudioDraft.swift Tests/StudioDraftChecks.swift -o "$RUNNER_TEMP/bolt-studio-draft"
           "$RUNNER_TEMP/bolt-studio-draft"
           swiftc -swift-version 6 Sources/CapabilityRouter.swift Tests/CapabilityRoutingChecks.swift -o "$RUNNER_TEMP/bolt-tool-routing"
