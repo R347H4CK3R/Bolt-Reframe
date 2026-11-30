@@ -87,6 +87,22 @@ final class BoltChatUsabilityUITests: XCTestCase {
         XCTAssertFalse(generation.isEnabled)
     }
 
+    func testComputerUseSkillOpensWindowsPairing() {
+        let app = XCUIApplication()
+        app.launchArguments.append("--bolt-ephemeral-chat")
+        app.launch()
+        let toolbox = app.tabBars.buttons["Toolbox"]
+        XCTAssertTrue(toolbox.waitForExistence(timeout: 15))
+        toolbox.tap()
+        let skills = app.buttons["bolt-open-skills"]
+        XCTAssertTrue(skills.waitForExistence(timeout: 10))
+        skills.tap()
+        let computer = app.buttons["bolt-skill-computer"]
+        XCTAssertTrue(computer.waitForExistence(timeout: 10))
+        computer.tap()
+        XCTAssertTrue(app.navigationBars["Windows PC"].waitForExistence(timeout: 10))
+    }
+
     func testImageStudioCreatesArtworkFromChat() {
         let app = XCUIApplication()
         app.launchArguments.append("--bolt-ephemeral-chat")

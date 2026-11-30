@@ -920,6 +920,10 @@ private struct BoltToolbox: View {
                         entry("Studio", "Photo, video planning, writing, code and prompts.", "sparkles", .mint)
                     }
                     .accessibilityIdentifier("bolt-open-studio")
+                    NavigationLink { BoltSkillsScreen() } label: {
+                        entry("Skills & Plugins", "Find Computer Use and other ready-to-run workflows.", "square.stack.3d.up", .mint)
+                    }
+                    .accessibilityIdentifier("bolt-open-skills")
                     Button { showToolFinder = true } label: {
                         entry("Tool Finder", "Find local tools and open the right workflow.", "wrench.and.screwdriver", .cyan)
                     }
