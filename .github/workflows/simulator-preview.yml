@@ -36,7 +36,6 @@ jobs:
           xcrun simctl bootstatus "$udid" -b
           app="$PWD/build/sim-derived/Build/Products/Release-iphonesimulator/Bolt.app"
           test -x "$app/Bolt"
-          xcrun simctl status_bar "$udid" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
           xcrun simctl install "$udid" "$app"
           xcrun simctl launch "$udid" com.nickel.boltreframe | tee build/preview/launch.txt
           sleep 3
