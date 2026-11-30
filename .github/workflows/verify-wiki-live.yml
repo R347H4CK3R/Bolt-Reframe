@@ -1,0 +1,18 @@
+name: Verify live public article metadata
+on:
+  push:
+    branches: [verify/bolt-wiki-live]
+permissions:
+  contents: read
+jobs:
+  public-article:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe'
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify actual transport and offline rejection
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 6 Sources/BoltNetworkPolicy.swift Sources/WikiRevision.swift Sources/BoltNetwork.swift Sources/BoltPeerIdentity.swift Sources/BoltGitHubReleases.swift Tests/WikiLiveCheck.swift -o "$RUNNER_TEMP/wiki-live-check"
+          "$RUNNER_TEMP/wiki-live-check"
