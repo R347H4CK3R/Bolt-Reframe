@@ -35,8 +35,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nickel.boltreframe
         PRODUCT_NAME: Bolt
-        MARKETING_VERSION: "0.1.5"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "0.1.6"
+        CURRENT_PROJECT_VERSION: "7"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Bolt
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
@@ -45,8 +45,21 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Native/OneKitBridge.h
         LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks
         TARGETED_DEVICE_FAMILY: "1"
+  BoltConnectedUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Bolt
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Bolt
+        PRODUCT_BUNDLE_IDENTIFIER: com.nickel.boltreframe.UITests
 schemes:
   Bolt:
     build:
       targets:
         Bolt: all
+    test:
+      targets: [BoltConnectedUITests]

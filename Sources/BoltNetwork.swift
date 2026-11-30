@@ -41,7 +41,7 @@ final class BoltNetwork: ObservableObject {
         var request = URLRequest(url:url)
         request.setValue("application/vnd.github+json",forHTTPHeaderField:"Accept")
         request.setValue("2026-03-10",forHTTPHeaderField:"X-GitHub-Api-Version")
-        request.setValue("BoltReframe/0.1.5 (https://github.com/R347H4CK3R/Bolt-Reframe)",forHTTPHeaderField:"User-Agent")
+        request.setValue("BoltReframe/0.1.6 (https://github.com/R347H4CK3R/Bolt-Reframe)",forHTTPHeaderField:"User-Agent")
         return try query.decode(await json(request,maxBytes:262_144))
     }
 
@@ -127,7 +127,7 @@ enum BoltReferenceSearch {
             .map { URLQueryItem(name:$0.0,value:$0.1) }
         guard let url = route.url else { throw BoltConnectionError.response }
         var request = URLRequest(url:url)
-        request.setValue("BoltReframe/0.1.5 (https://github.com/R347H4CK3R/Bolt-Reframe)",forHTTPHeaderField:"User-Agent")
+        request.setValue("BoltReframe/0.1.6 (https://github.com/R347H4CK3R/Bolt-Reframe)",forHTTPHeaderField:"User-Agent")
         request.setValue("application/json",forHTTPHeaderField:"Accept")
         return try decode(await network.json(request,maxBytes:65_536))
     }

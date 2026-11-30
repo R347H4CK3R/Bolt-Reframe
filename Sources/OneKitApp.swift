@@ -25,6 +25,7 @@ private struct Bubble: Identifiable {
     let text: String
     var trace: [ToolEvent] = []
     var sources: [BoltReference] = []
+    var researchQuestion: String? = nil
 }
 
 @MainActor
@@ -110,15 +111,34 @@ private final class ChatState: ObservableObject {
                     entries.append(Bubble(mine:false,text:"No live sources. " + reply))
                     status = "Offline answer · no live verification"
                 } else {
-                    status = "Answering from references on this iPhone…"
-                    let reply = try await model.sourceAnswer(question,file:active,sources:sources)
-                    try Task.checkCancellation()
-                    guard network.generation == requestGeneration else { throw CancellationError() }
-                    entries.append(Bubble(mine:false,text:reply,sources:sources))
-                    status = "Online references · local model"
+                    let first = sources[0]
+                    let excerpt = first.excerpt.count > 320 ? String(first.excerpt.prefix(320)) + "…" : first.excerpt
+                    entries.append(Bubble(mine:false,text:"From Wikipedia: \(first.title) [1]\n\n\(excerpt)",
+                                          sources:sources,researchQuestion:question))
+                    status = "Online references · source excerpt ready"
                 }
             } catch is CancellationError { status = "Lookup stopped. Nothing will restart automatically." }
             catch { status = error.localizedDescription }
+        }
+    }
+
+    func summarize(_ item: Bubble) {
+        guard let question = item.researchQuestion, !item.sources.isEmpty, !busy, !importing, hasModel else {return}
+        let evidence = item.sources
+        let started = Date()
+        busy = true
+        status = "Summarizing fetched sources on this iPhone…"
+        task = Task {
+            defer {busy = false; task = nil}
+            do {
+                guard let active = try Storage.activeModel() else {throw OneKitError.message("Model not available.")}
+                let text = try await model.sourceAnswer(question,file:active,sources:evidence)
+                try Task.checkCancellation()
+                let seconds = Date().timeIntervalSince(started)
+                entries.append(Bubble(mine:false,text:"Local summary of the fetched sources:\n\n"+text,sources:evidence))
+                status = String(format:"Local summary · %.0f s", seconds)
+            } catch is CancellationError {status = "Summary stopped."}
+            catch {status = error.localizedDescription}
         }
     }
 
@@ -315,6 +335,7 @@ struct ChatScreen: View {
                     .font(.headline)
                 Text("\(network.mode.title) · \(state.status)")
                     .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("bolt-status")
             }
             Spacer()
             if state.importing { ProgressView().tint(accent).accessibilityLabel("Copying files") }
@@ -323,6 +344,7 @@ struct ChatScreen: View {
         .background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:18))
         .padding(.horizontal,18)
         .accessibilityElement(children:.combine)
+        .accessibilityIdentifier("bolt-status-card")
     }
 
     private var intro: some View {
@@ -352,6 +374,11 @@ struct ChatScreen: View {
                 }
                 .font(.caption).foregroundStyle(accent).disabled(network.mode == .offline)
             }
+            if item.researchQuestion != nil {
+                Button("Summarize sources locally",systemImage:"text.alignleft") { state.summarize(item) }
+                    .font(.caption)
+                    .disabled(state.busy || !state.hasModel)
+            }
             ForEach(item.trace) { event in
                 DisclosureGroup {
                     Text(event.output).font(.footnote.monospaced()).textSelection(.enabled)
@@ -372,6 +399,7 @@ struct ChatScreen: View {
     private var composer: some View {
         HStack(alignment:.bottom,spacing:10) {
             TextField("Ask Bolt",text:$state.input,axis:.vertical)
+                .accessibilityIdentifier("bolt-question")
                 .lineLimit(1...4)
                 .padding(12)
                 .background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
