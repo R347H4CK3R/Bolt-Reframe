@@ -19,6 +19,7 @@ struct ModelReply: Sendable {
 }
 
 actor LocalModel {
+    static let shared = LocalModel()
     private var handle: NativeHandle?
     func unload() { handle = nil }
 

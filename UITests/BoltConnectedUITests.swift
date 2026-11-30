@@ -22,10 +22,11 @@ final class BoltConnectedUITests: XCTestCase {
     func testOfflineExplicitPublicQueryDoesNotPretend() {
         let app = XCUIApplication()
         app.launch()
-        openSetup(app)
-        let offline = app.buttons["Switch to Offline"]
+        let offline = app.buttons["bolt-connection-toggle"]
         XCTAssertTrue(ready(offline))
+        XCTAssertEqual(offline.label, "Work offline")
         offline.tap()
+        XCTAssertTrue(app.buttons["bolt-connection-toggle"].label.contains("Go online"))
         let input = app.descendants(matching:.any)["bolt-question"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout:15))
         input.tap()
@@ -36,9 +37,9 @@ final class BoltConnectedUITests: XCTestCase {
         let noSource = app.staticTexts.containing(NSPredicate(format:"label CONTAINS[c] %@", "can’t verify the latest release without GitHub")).firstMatch
         XCTAssertTrue(noSource.waitForExistence(timeout:14))
         snapshot("Bolt-Explicit-Offline")
-        openSetup(app)
-        let auto = app.buttons["Switch to Auto"]
+        let auto = app.buttons["bolt-connection-toggle"]
         XCTAssertTrue(ready(auto))
+        XCTAssertEqual(auto.label, "Go online")
         auto.tap()
         XCTAssertTrue(noSource.exists)
     }
@@ -59,12 +60,6 @@ final class BoltConnectedUITests: XCTestCase {
         let usable = NSPredicate(format: "exists == true AND hittable == true AND enabled == true")
         let expectation = XCTNSPredicateExpectation(predicate: usable, object: item)
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
-    }
-
-    private func openSetup(_ app: XCUIApplication) {
-        let setup = app.buttons["bolt-setup-menu"]
-        XCTAssertTrue(ready(setup), "Wait for the actual Bolt toolbar to accept input")
-        setup.tap()
     }
 
     private func snapshot(_ name: String) {

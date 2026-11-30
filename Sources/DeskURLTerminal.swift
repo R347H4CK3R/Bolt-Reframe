@@ -3,7 +3,7 @@ import Foundation
 /// Command parser only. Note contents are input data, never instructions.
 enum DeskURLTerminal {
     enum Output: Equatable {
-        case text(String), select(String), read(String), tool(String), plan(String)
+        case text(String), select(String), read(String), tool(String), plan(String), ask(String), research(String)
     }
 
     struct Error: LocalizedError {
@@ -20,6 +20,8 @@ enum DeskURLTerminal {
     tools       List Bolt’s built-in tools and their argument names.
     tool {…}    Run one built-in tool using {"tool":"…","args":{…}}.
     Use "$url" as a complete JSON argument to pass the selected link to a tool.
+    ask …       Give Bolt a local goal. It picks tools and shows the results.
+    research …  Look up Wikipedia in Auto and show linked sources.
     plan {…}    Run an approved version 1 recipe (up to eight local steps).
     Guest CPU programs still run separately below.
     """
@@ -80,6 +82,13 @@ enum DeskURLTerminal {
     static func run(_ input: String, note: String) throws -> Output {
         guard input.utf8.count <= 8_000 else { throw Error("That command exceeds 8,000 bytes.") }
         let command = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["ask ", "research "] where command.hasPrefix(prefix) {
+            let goal = command.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !goal.isEmpty, goal.utf8.count <= (prefix == "ask " ? 850 : 350) else {
+                throw Error("Enter a shorter goal after the command.")
+            }
+            return prefix == "ask " ? .ask(goal) : .research(goal)
+        }
         if command.hasPrefix("plan ") { return .plan(String(command.dropFirst(5))) }
         if command.hasPrefix("tool ") {
             let json = String(command.dropFirst(5))

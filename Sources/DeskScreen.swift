@@ -3,6 +3,7 @@ import SwiftUI
 
 struct DeskScreen: View {
     @EnvironmentObject private var network: BoltNetwork
+    @EnvironmentObject private var memory: BoltMemoryState
     @Environment(\.dismiss) private var dismiss
     @State private var filename = ""
     @State private var bodyText = ""
@@ -16,6 +17,7 @@ struct DeskScreen: View {
     @State private var reviewPlan: DeskRecipe?
     @State private var showPlanReview = false
     @State private var urlRead: Task<Void, Never>?
+    @State private var terminalSources: [BoltReference] = []
 
     var body: some View {
         NavigationStack {
@@ -44,7 +46,7 @@ struct DeskScreen: View {
                     Button("Run command", systemImage: "terminal", action: runTerminal)
                         .disabled(terminalInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if urlRead != nil {
-                        Button("Stop reading", role: .destructive) { stopReading() }
+                        Button("Stop task", role: .destructive) { stopReading() }
                     }
                     if !terminalOutput.isEmpty {
                         Text(verbatim: terminalOutput)
@@ -52,6 +54,7 @@ struct DeskScreen: View {
                             .textSelection(.enabled)
                             .accessibilityIdentifier("bolt-terminal-output")
                     }
+                    ForEach(terminalSources) { source in Link(source.title, destination: source.url) }
                     if let selectedURL {
                         Button("Copy selected URL", systemImage: "doc.on.doc") {
                             UIPasteboard.general.string = selectedURL
@@ -98,7 +101,7 @@ struct DeskScreen: View {
         guard let urlRead else { return }
         urlRead.cancel()
         self.urlRead = nil
-        terminalOutput = "Read stopped."
+        terminalOutput = "Task stopped."
     }
 
     private func runTerminal() {
@@ -106,6 +109,7 @@ struct DeskScreen: View {
         let input = terminalInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
         terminalInput = ""
+        terminalSources = []
         if input == "tools" {
             terminalOutput = ToolManifest.expected.map {
                 "\($0.name)(\($0.args.joined(separator: ", ")))"
@@ -125,6 +129,8 @@ struct DeskScreen: View {
                 let inputs = try DeskURLTerminal.bind(call.args, selectedURL: selectedURL)
                 let bound = ToolCall(tool: call.tool, args: inputs)
                 terminalOutput = String(try ToolCore(folder: Storage.workspace()).run(bound).prefix(12_000))
+            case .ask(let goal): askBolt(goal)
+            case .research(let topic): researchTopic(topic)
             case .plan(let json):
                 reviewPlan = try DeskRecipe.opened(Data(json.utf8))
                 showPlanReview = true
@@ -148,6 +154,64 @@ struct DeskScreen: View {
                 }
             }
         } catch { terminalOutput = error.localizedDescription }
+    }
+
+    private func askBolt(_ goal: String) {
+        terminalOutput = "Bolt is working locally…"
+        let notes = memory.value?.relevant(to: goal).map(\.text) ?? []
+        urlRead = Task { @MainActor in
+            do {
+                guard let modelFile = try Storage.activeModel() else {
+                    throw DeskURLTerminal.Error("Add the offline model to ask Bolt. The terminal’s built-in tools still work.")
+                }
+                let workspace = try Storage.workspace()
+                let reply = try await LocalModel.shared.answer(goal, file: modelFile, workspace: workspace,
+                                                               prior: [], memories: notes)
+                try Task.checkCancellation()
+                let audit = reply.trace.map { step in
+                    (step.success ? "OK " : "Failed ") + step.name + "\n" + String(step.output.prefix(600))
+                }.joined(separator: "\n\n")
+                terminalOutput = audit.isEmpty ? reply.text : reply.text + "\n\nTools used\n" + audit
+                urlRead = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                terminalOutput = error.localizedDescription
+                urlRead = nil
+            }
+        }
+    }
+
+    private func researchTopic(_ topic: String) {
+        guard network.mode == .auto else { terminalOutput = "Offline mode is on. No web request was sent."; return }
+        let generation = network.generation
+        terminalOutput = "Looking up public Wikipedia sources…"
+        urlRead = Task { @MainActor in
+            do {
+                let sources = try await BoltReferenceSearch.lookup(topic, through: network)
+                try Task.checkCancellation()
+                guard network.generation == generation else { return }
+                terminalSources = sources
+                guard let first = sources.first else {
+                    terminalOutput = "No source was verified."
+                    urlRead = nil
+                    return
+                }
+                terminalOutput = "Source excerpt\n" + first.excerpt
+                if let modelFile = try? Storage.activeModel() {
+                    if let summary = try? await LocalModel.shared.sourceAnswer(topic, file: modelFile, sources: sources) {
+                        try Task.checkCancellation()
+                        guard network.generation == generation else { return }
+                        terminalOutput = "Local summary\n" + summary
+                    }
+                }
+                guard !Task.isCancelled, network.generation == generation else { return }
+                urlRead = nil
+            } catch {
+                guard !Task.isCancelled, network.generation == generation else { return }
+                terminalOutput = "No public source could be verified."
+                urlRead = nil
+            }
+        }
     }
 
     private func runLocalPlan(_ recipe: DeskRecipe) {

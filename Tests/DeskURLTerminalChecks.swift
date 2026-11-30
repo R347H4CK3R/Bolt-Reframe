@@ -31,6 +31,8 @@ import Foundation
             let output = try core.run(bound)
             precondition(output.contains("example.com") && output.contains("/path"))
         } else { fatalError("URL did not reach the installed tool") }
+        precondition(tryValue("ask summarize files", note) == .ask("summarize files"))
+        precondition(tryValue("research water towers", note) == .research("water towers"))
         print("URL terminal: list, inspect, select, explicit read and rejection checks passed")
     }
 

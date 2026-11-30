@@ -59,7 +59,7 @@ private final class ChatState: ObservableObject {
     private var recent: [(String,String)] = []
     private var task: Task<Void,Never>?
     private var voiceOwnsPrompt = false
-    private let model = LocalModel()
+    private let model = LocalModel.shared
 
     init() {
         #if DEBUG
@@ -437,6 +437,7 @@ struct ChatScreen: View {
     }
 
     private var banner: some View {
+        VStack(alignment: .leading, spacing: 8) {
         HStack(alignment:.top,spacing:11) {
             Image(systemName:state.hasModel ? "checkmark.shield.fill" : "cpu")
                 .font(.title2).foregroundStyle(accent).accessibilityHidden(true)
@@ -455,6 +456,15 @@ struct ChatScreen: View {
         .padding(.horizontal,18)
         .accessibilityElement(children:.combine)
         .accessibilityIdentifier("bolt-status-card")
+            Button(network.mode == .auto ? "Work offline" : "Go online",
+                   systemImage: network.mode == .auto ? "wifi.slash" : "wifi") {
+                network.set(network.mode == .auto ? .offline : .auto)
+            }
+            .font(.footnote)
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("bolt-connection-toggle")
+            .padding(.horizontal,18)
+        }
     }
 
     private var intro: some View {
