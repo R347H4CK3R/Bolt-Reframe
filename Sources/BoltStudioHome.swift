@@ -22,6 +22,12 @@ struct BoltStudioHome: View {
                 Label("Bolt Studio", systemImage: "sparkles").font(.largeTitle.bold())
                 Text("Draft with Bolt’s local AI, or plan visuals in the offline studio.")
                     .foregroundStyle(.secondary)
+                NavigationLink {
+                    BoltPhotoScreen()
+                } label: {
+                    Label("AI Photo · Local model", systemImage: "camera.aperture")
+                }
+                .accessibilityIdentifier("bolt-studio-ai-photo")
                 Button("Photo · Offline illustration", systemImage: "photo") {
                     visual = .init(prompt: "", opensBoard: false)
                 }

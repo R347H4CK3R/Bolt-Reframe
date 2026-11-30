@@ -76,6 +76,15 @@ final class BoltChatUsabilityUITests: XCTestCase {
         proof.name = "Bolt-021-Studio-Modes"
         proof.lifetime = .keepAlways
         add(proof)
+        let photo = app.buttons["bolt-studio-ai-photo"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        photo.tap()
+        XCTAssertTrue(app.navigationBars["AI Photo"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["bolt-photo-choose-model"].exists)
+        let generation = app.buttons["bolt-photo-generate"]
+        for _ in 0..<2 where !generation.exists { app.swipeUp() }
+        XCTAssertTrue(generation.exists)
+        XCTAssertFalse(generation.isEnabled)
     }
 
     func testImageStudioCreatesArtworkFromChat() {
