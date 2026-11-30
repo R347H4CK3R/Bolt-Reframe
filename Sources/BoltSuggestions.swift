@@ -1,0 +1,80 @@
+import Foundation
+
+enum BoltSuggestionKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case feature = "Add a feature"
+    case change = "Change something"
+    case fix = "Fix a problem"
+    var id: Self { self }
+}
+
+struct BoltSuggestion: Codable, Identifiable, Equatable, Sendable {
+    let id: UUID
+    let kind: BoltSuggestionKind
+    let text: String
+    let created: Date
+
+    var sharedText: String { "Bolt suggestion: \(kind.rawValue)\n\n\(text)" }
+}
+
+enum BoltSuggestionError: LocalizedError {
+    case empty, tooLong, full, unsupportedData
+    var errorDescription: String? {
+        switch self {
+        case .empty: "Write what you’d like Bolt to change."
+        case .tooLong: "Keep this suggestion under 1,500 characters."
+        case .full: "You have 50 drafts. Remove one before saving another."
+        case .unsupportedData: "Couldn’t open your drafts. Nothing was overwritten."
+        }
+    }
+}
+
+struct BoltSuggestionStore: Sendable {
+    private struct Snapshot: Codable {
+        let schema: Int
+        let drafts: [BoltSuggestion]
+    }
+
+    private let file: URL
+    private(set) var drafts: [BoltSuggestion]
+
+    static func open(_ file: URL) throws -> Self {
+        let bytes: Data
+        do { bytes = try Data(contentsOf: file) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return Self(file: file, drafts: [])
+        }
+        guard bytes.count <= 512_000 else { throw BoltSuggestionError.unsupportedData }
+        let snapshot = try JSONDecoder().decode(Snapshot.self, from: bytes)
+        guard snapshot.schema == 1, snapshot.drafts.count <= 50,
+              Set(snapshot.drafts.map(\.id)).count == snapshot.drafts.count else {
+            throw BoltSuggestionError.unsupportedData
+        }
+        return Self(file: file, drafts: snapshot.drafts)
+    }
+
+    static func clean(_ input: String) throws -> String {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw BoltSuggestionError.empty }
+        guard text.count <= 1_500, text.utf8.count <= 6_000 else { throw BoltSuggestionError.tooLong }
+        return text
+    }
+
+    mutating func add(_ kind: BoltSuggestionKind, text: String, at date: Date) throws {
+        let text = try Self.clean(text)
+        guard drafts.count < 50 else { throw BoltSuggestionError.full }
+        try save([BoltSuggestion(id: UUID(), kind: kind, text: text, created: date)] + drafts)
+    }
+
+    mutating func remove(_ id: UUID) throws {
+        let remaining = drafts.filter { $0.id != id }
+        guard remaining.count != drafts.count else { return }
+        try save(remaining)
+    }
+
+    private mutating func save(_ items: [BoltSuggestion]) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let bytes = try JSONEncoder().encode(Snapshot(schema: 1, drafts: items))
+        try bytes.write(to: file, options: .atomic)
+        drafts = items
+    }
+}

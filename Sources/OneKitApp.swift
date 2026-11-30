@@ -286,6 +286,7 @@ private final class ChatState: ObservableObject {
 }
 
 struct ChatScreen: View {
+    @AppStorage("bolt.chat.largeText") private var largeChatText = false
     @EnvironmentObject private var memory:BoltMemoryState
     @EnvironmentObject private var network: BoltNetwork
     @StateObject private var state = ChatState()
@@ -403,7 +404,7 @@ struct ChatScreen: View {
     private func message(_ item: Bubble) -> some View {
         VStack(alignment:item.mine ? .trailing : .leading,spacing:8) {
             Text(item.mine ? "You" : "Bolt").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Text(item.text).textSelection(.enabled).frame(maxWidth:.infinity,alignment:item.mine ? .trailing : .leading)
+            Text(item.text).font(largeChatText ? .title3 : .body).textSelection(.enabled).frame(maxWidth:.infinity,alignment:item.mine ? .trailing : .leading)
             ForEach(Array(item.sources.enumerated()),id:\.element.id) { number, source in
                 Link(destination:source.url) {
                     Label("[\(number + 1)] " + source.title,systemImage:"arrow.up.right.square")
@@ -515,19 +516,60 @@ private struct BoltToolbox: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Local workspaces") {
-                    NavigationLink { DeskScreen() } label: { Label("Virtual desk",systemImage:"note.text") }
-                    NavigationLink { RecipeScreen() } label: { Label("Tool recipes",systemImage:"shippingbox") }
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Bolt Toolbox", systemImage: "bolt.fill")
+                            .font(.title2.bold())
+                            .foregroundStyle(.primary)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Send Bolt an idea, open a workspace, or check your Windows PC.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 7)
+                }
+                Section("Make Bolt better") {
+                    NavigationLink { SuggestionScreen() } label: {
+                        entry("Suggestions", "Draft and track changes for the next update.", "sparkles", .cyan)
+                    }
+                }
+                Section("Works offline") {
+                    NavigationLink { DeskScreen() } label: {
+                        entry("Virtual desk", "Work with notes and files on this iPhone.", "note.text", .mint)
+                    }
+                    NavigationLink { RecipeScreen() } label: {
+                        entry("Tool recipes", "Save repeatable steps for your built-in tools.", "shippingbox", .orange)
+                    }
                 }
                 Section("Connect a device") {
-                    NavigationLink { WindowsPeerScreen() } label: { Label("Windows PC",systemImage:"desktopcomputer") }
+                    NavigationLink { WindowsPeerScreen() } label: {
+                        entry("Windows PC", "Check the connection and open supported apps.", "desktopcomputer", .blue)
+                    }
                 }
-                Section("Runs on this iPhone") {
+                Section {
                     Label("35 built-in tools, no laptop required",systemImage:"iphone")
-                    Label("Training and reports are separate",systemImage:"lock.shield")
                 }
             }
             .navigationTitle("Toolbox")
         }
+    }
+
+    private func entry(_ title: String, _ detail: String, _ icon: String, _ color: Color) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: icon)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(color)
+                .frame(width: 34, height: 34)
+                .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+        }
+        .padding(.vertical, 5)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityHint(detail)
     }
 }
