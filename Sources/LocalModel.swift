@@ -76,6 +76,14 @@ actor LocalModel {
         return ModelReply(text:"I stopped after three tool calls. You can review the actual results below.",trace:trace,embeddedToolCount:embedded)
     }
 
+    func studioDraft(_ request: BoltStudioDraft, file: URL) throws -> String {
+        try Task.checkCancellation()
+        let native = try load(file)
+        let response = try generate(request.prompt, using: native, grammar: nil, maxTokens: 512)
+        guard !response.isEmpty else { throw OneKitError.message("The local model returned an empty draft.") }
+        return response
+    }
+
     func sourceAnswer(_ question: String, file: URL, sources: [BoltReference]) throws -> String {
         let evidence = sources.enumerated().map { index, ref in
             ["reference": String(index + 1), "title": ref.title, "excerpt": String(ref.excerpt.prefix(360))]

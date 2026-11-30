@@ -899,7 +899,6 @@ struct ChatScreen: View {
 
 
 private struct BoltToolbox: View {
-    @State private var showImageStudio = false
     @State private var showToolFinder = false
     var body: some View {
         NavigationStack {
@@ -917,9 +916,10 @@ private struct BoltToolbox: View {
                     .padding(.vertical, 7)
                 }
                 Section("Create and find") {
-                    Button { showImageStudio = true } label: {
-                        entry("Image Studio", "Make and export stylized artwork offline.", "photo.badge.plus", .mint)
+                    NavigationLink { BoltStudioHome() } label: {
+                        entry("Studio", "Photo, video planning, writing, code and prompts.", "sparkles", .mint)
                     }
+                    .accessibilityIdentifier("bolt-open-studio")
                     Button { showToolFinder = true } label: {
                         entry("Tool Finder", "Find local tools and open the right workflow.", "wrench.and.screwdriver", .cyan)
                     }
@@ -947,7 +947,6 @@ private struct BoltToolbox: View {
                 }
             }
             .navigationTitle("Toolbox")
-            .sheet(isPresented: $showImageStudio) { BoltImageStudioView() }
             .sheet(isPresented: $showToolFinder) { BoltToolFinder() }
         }
     }

@@ -247,7 +247,10 @@ struct BoltImageStudioView: View {
     @State private var boardStatus = ""
     @Environment(\.dismiss) private var dismiss
 
-    init(prompt: String = "") { _prompt = State(initialValue: String(prompt.prefix(240))) }
+    init(prompt: String = "", opensBoard: Bool = false) {
+        _prompt = State(initialValue: String(prompt.prefix(240)))
+        _showStoryboard = State(initialValue: opensBoard)
+    }
 
     var body: some View {
         NavigationStack {
