@@ -30,3 +30,19 @@ class BuildContract(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_native_release_version_contract():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    spec = (root / "project.yml").read_text(encoding="utf-8")
+    build = (root / "scripts/build-ipa.sh").read_text(encoding="utf-8")
+    for key, label in (("MARKETING_VERSION", "version"), ("CURRENT_PROJECT_VERSION", "build")):
+        version = re.findall(r'^\s*'+key+r':\s*"([^"]+)"\s*$', spec, flags=re.MULTILINE)
+        assert len(version) == 1, (key, version)
+        actual = re.findall(r'^check_value '+label+r' .*\s+(\S+)\s*$', build, flags=re.MULTILINE)
+        assert actual == version, (key, version, actual)
+
+test_native_release_version_contract()
