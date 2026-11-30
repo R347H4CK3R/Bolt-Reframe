@@ -1,6 +1,6 @@
 # Bolt Windows Peer preview
 
-This optional foreground process accepts only two confirmed actions on the PC: open Calculator or open Notepad. It cannot run commands, send keyboard input, browse files, install apps, change settings, or stream the desktop. It refuses launches while a detected game or game client is running, or if it cannot verify activity. No background startup service is installed.
+This optional foreground process accepts only two confirmed actions on the PC: open Calculator or open Notepad. It cannot run commands, send keyboard input, browse files, install apps, change settings, or stream the desktop. It refuses launches while a detected game or game client is running, or if it cannot verify activity. No background startup service is installed. The peer refuses to start as Administrator. If Windows asks for elevation, complete that specific approval at the PC; Bolt does not send passwords or act on the secure desktop.
 
 1. In a regular PowerShell session on Windows, keep the pairing file in your own profile:
    ```powershell

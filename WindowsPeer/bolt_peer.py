@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import ctypes
 import hmac
 import json
 import os
@@ -151,6 +152,15 @@ def create_server(port: int, token: str, desktop) -> _PeerServer:
     srv.issued = {}
     return srv
 
+def elevated_process() -> bool | None:
+    try:
+        check = ctypes.windll.shell32.IsUserAnAdmin
+        check.argtypes = []
+        check.restype = ctypes.c_int
+        return bool(check())
+    except (AttributeError, OSError):
+        return None
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--key-file", type=Path, required=True)
@@ -165,6 +175,8 @@ def main():
             stream.write(secrets.token_hex(32) + "\n")
         print("Pairing key saved. Keep the file private; do not post it or place it in a Git checkout.")
         return
+    if elevated_process() is not False:
+        p.error("Start Bolt Peer in a standard Windows session, not as Administrator.")
     with args.key_file.open(encoding="ascii") as file:
         key = file.read(67).strip()
     with create_server(args.port, key, WindowsDesktop()) as server:

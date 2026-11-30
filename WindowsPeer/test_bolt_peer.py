@@ -49,6 +49,11 @@ class BridgeHTTPTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_phone_cannot_request_elevation(self):
+        for payload in ({"action":"open_calculator","elevated":True}, {"action":"elevate"}, {"action":"runas"}):
+            self.assertEqual(self.req("POST", "/v1/actions", payload=payload)[0], 400)
+        self.assertEqual(self.host.started, [])
+
     def test_no_access_without_pairing(self):
         self.assertEqual(self.req("GET", "/v1/status", token=None)[0], 401)
         self.assertEqual(self.req("POST", "/v1/actions", token="b"*64, payload={"action":"open_calculator"})[0], 401)
