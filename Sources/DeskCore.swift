@@ -19,6 +19,21 @@ struct DeskCore: Sendable {
     Lines starting with # are comments.
     """
     static let sample = "PUSH 12\nPUSH 8\nMUL\nPRINT"
+    static let scriptHelp = """
+    Start with let or print. Use one statement per line.
+    let length = 12
+    let area = length * 8
+    print area
+    Use set to change an existing variable. Whole numbers and one +, -, *, or / per expression.
+    Separate the operator with spaces. Comment lines start with #. The script has no system, file, or web access.
+    """
+    static let scriptExamples: [(String, String)] = [
+        ("Calculate an area", "let length = 12\nlet width = 8\nprint length * width"),
+        ("Add material allowance", "let measured = 96\nlet allowance = 12\nprint measured + allowance"),
+        ("Update a counter", "let fittings = 5\nset fittings = fittings + 3\nprint fittings"),
+        ("Stack machine demo", sample)
+    ]
+
     static let sizeLimit = 8_000
 
     static func noteName(_ raw:String) throws -> String {
@@ -100,10 +115,70 @@ struct DeskCore: Sendable {
         }
     }
 
+    private static func executeScript(_ code: [String]) throws -> String {
+        var variables: [String: Int64] = [:]
+        var printed: [String] = []
+        for (index, raw) in code.enumerated() {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
+            func fail(_ reason: String) -> OneKitError { .message("Script line \(index + 1): " + reason) }
+            func value(_ term: String) throws -> Int64 {
+                if let parsed = Int64(term) { return parsed }
+                if let existing = variables[term] { return existing }
+                throw fail("Unknown variable or invalid whole number: " + String(term.prefix(32)))
+            }
+            func evaluate(_ expression: ArraySlice<String>) throws -> Int64 {
+                let tokens = Array(expression)
+                if tokens.count == 1 { return try value(tokens[0]) }
+                guard tokens.count == 3 else { throw fail("Use a value or two values with one operator, separated by spaces.") }
+                let a = try value(tokens[0])
+                let b = try value(tokens[2])
+                let result: (partialValue: Int64, overflow: Bool)
+                switch tokens[1] {
+                case "+": result = a.addingReportingOverflow(b)
+                case "-": result = a.subtractingReportingOverflow(b)
+                case "*": result = a.multipliedReportingOverflow(by: b)
+                case "/":
+                    guard b != 0 else { throw fail("Cannot divide by zero.") }
+                    result = a.dividedReportingOverflow(by: b)
+                default: throw fail("Use +, -, *, or /.")
+                }
+                guard !result.overflow else { throw fail("64-bit integer overflow.") }
+                return result.partialValue
+            }
+            switch parts[0].lowercased() {
+            case "let", "set":
+                guard parts.count >= 4, parts[2] == "=",
+                      parts[1].range(of: #"^[A-Za-z_][A-Za-z_0-9]{0,23}$"#, options: .regularExpression) != nil else {
+                    throw fail("Write let name = value or set name = value.")
+                }
+                let name = parts[1]
+                if parts[0].lowercased() == "let" {
+                    guard variables[name] == nil, variables.count < 64 else { throw fail("Variable already exists or the variable limit was reached.") }
+                } else {
+                    guard variables[name] != nil else { throw fail("Declare this variable with let first.") }
+                }
+                variables[name] = try evaluate(parts.dropFirst(3))
+            case "print":
+                guard printed.count < 64 else { throw fail("Output limit reached.") }
+                printed.append(String(try evaluate(parts.dropFirst())))
+            default: throw fail("Use let, set, or print. System commands aren’t supported.")
+            }
+        }
+        return printed.isEmpty ? "No printed output." : printed.joined(separator: "\n")
+    }
+
     static func execute(_ program:String) throws -> String {
         let code=program.components(separatedBy:.newlines)
         guard program.utf8.count<=sizeLimit,code.count<=128 else {
             throw OneKitError.message("The virtual CPU supports up to 128 instructions.")
+        }
+        if let first = code.lazy.map({ $0.trimmingCharacters(in: .whitespaces) })
+            .first(where: { !$0.isEmpty && !$0.hasPrefix("#") }),
+           ["let", "set"].contains(first.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? "")
+            || first.lowercased().hasPrefix("print ") {
+            return try executeScript(code)
         }
         var stack:[Int64]=[]
         var out:[String]=[]

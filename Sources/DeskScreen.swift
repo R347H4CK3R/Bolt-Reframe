@@ -8,7 +8,7 @@ struct DeskScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var filename = ""
     @State private var bodyText = ""
-    @State private var program = DeskCore.sample
+    @State private var program = DeskCore.scriptExamples[0].1
     @State private var output = ""
     @State private var notices: [String] = []
     @State private var status = ""
@@ -113,21 +113,36 @@ struct DeskScreen: View {
                 } footer: {
                     Text("Commands read the open note. Links stay local unless you explicitly read a supported public link in Auto.")
                 }
-                Section("Guest CPU") {
-                    Text("An isolated 64-bit stack computer for simple programs. It cannot run Windows, macOS, or commands on your iPhone.")
+                Section("Script runner") {
+                    Label("An offline shell for small programs", systemImage: "terminal")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Run simple whole-number scripts or the original stack instructions. No iPhone commands, web or files.")
                         .font(.footnote).foregroundStyle(.secondary)
-                    TextEditor(text:$program)
+                    Menu("Load an example", systemImage: "list.bullet.rectangle") {
+                        ForEach(DeskCore.scriptExamples, id: \.0) { example in
+                            Button(example.0) { program = example.1; output = "" }
+                        }
+                    }
+                    TextEditor(text: $program)
                         .font(.body.monospaced())
-                        .frame(minHeight:112)
+                        .frame(minHeight: 116)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .accessibilityLabel("Guest program")
-                    Button("Run program",systemImage:"play") {
-                        do { output=try DeskCore.execute(program) }
-                        catch { output=error.localizedDescription }
+                    Button("Run script", systemImage: "play.fill") {
+                        do { output = try DeskCore.execute(program) }
+                        catch { output = error.localizedDescription }
                     }
-                    if !output.isEmpty {Text(output).font(.body.monospaced()).textSelection(.enabled)}
-                    DisclosureGroup("Instruction reference") {Text(DeskCore.help).font(.footnote.monospaced())}
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("bolt-run-script")
+                    if !output.isEmpty {
+                        LabeledContent("Output") {
+                            Text(output).font(.body.monospaced()).textSelection(.enabled)
+                                .accessibilityIdentifier("bolt-script-output")
+                        }
+                    }
+                    DisclosureGroup("Script syntax") { Text(DeskCore.scriptHelp).font(.footnote.monospaced()) }
+                    DisclosureGroup("Stack instructions") { Text(DeskCore.help).font(.footnote.monospaced()) }
                 }
             }
             .navigationTitle("Virtual Desk")

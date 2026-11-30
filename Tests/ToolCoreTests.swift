@@ -64,6 +64,10 @@ struct ToolCoreTests {
         try require(t.desk.notes()==["Pump memo"],"desk preview does not save")
         try require(run("desk_run_program",["program":DeskCore.sample])=="96","desk guest CPU executes real integer stack instructions")
         try require((try? DeskCore.execute("HOST ls"))==nil,"desk cannot run host commands")
+        try require(DeskCore.execute("let length = 12\nlet area = length * 8\nset area = area + 1\nprint area") == "97", "guest script variables and math")
+        try require((try? DeskCore.execute("let x = 7\nprint x / 0")) == nil, "guest script division remains trapped")
+        try require((try? DeskCore.execute("let x = 7\nsh -c ls")) == nil, "guest script never invokes system shell")
+
         try require((try? DeskCore.execute("PUSH 1\nPUSH 0\nDIV"))==nil,"guest division failure isolated")
         try require(run("line_numbers",["text":"x\ny"])=="1: x\n2: y","number lines")
         try require(run("normalize_whitespace",["text":"x  y\n z"])=="x y z","normalize whitespace")
