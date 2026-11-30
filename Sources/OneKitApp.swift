@@ -39,9 +39,53 @@ private final class ChatState: ObservableObject {
     private var task: Task<Void,Never>?
     private let model = LocalModel()
 
+    func send(through network: BoltNetwork) {
+        let question = input.trimmingCharacters(in:.whitespacesAndNewlines)
+        if let query = BoltReleaseQuery.parse(question) {
+            release(question:question,query:query,network:network)
+        } else {
+            prompt()
+        }
+    }
+
+    private func release(question:String,query:BoltReleaseQuery,network:BoltNetwork) {
+        guard !busy, !importing else {return}
+        input = ""
+        entries.append(Bubble(mine:true,text:question))
+        guard network.mode == .auto else {
+            entries.append(Bubble(mine:false,text:"Offline mode is on. I can’t verify the latest release without GitHub."))
+            status = "Offline · no live verification"
+            return
+        }
+        let requestGeneration = network.generation
+        busy = true
+        status = "Checking the public GitHub release…"
+        task = Task {
+            defer {busy = false;task = nil}
+            do {
+                let release = try await network.latestPublicRelease(query)
+                try Task.checkCancellation()
+                guard network.generation == requestGeneration else {throw CancellationError()}
+                let name = "\(query.owner)/\(query.repo)"
+                let reference = BoltReference(id:0,title:"Official GitHub release",excerpt:"",url:release.page)
+                entries.append(Bubble(mine:false,text:"The latest stable public release for \(name) is \(release.tag), published \(release.day) (UTC). [1]",sources:[reference]))
+                status = "Verified public GitHub release"
+            } catch is CancellationError {
+                status = "Release check stopped. Nothing will restart automatically."
+            } catch {
+                entries.append(Bubble(mine:false,text:BoltReleaseError.unverified.localizedDescription))
+                status = "No verified release"
+            }
+        }
+    }
+
     func research(through network: BoltNetwork) {
         let question = input.trimmingCharacters(in:.whitespacesAndNewlines)
         guard hasModel, !busy, !importing, !question.isEmpty, question.count <= 350 else { return }
+        if let query = BoltReleaseQuery.parse(question) {
+            release(question:question,query:query,network:network)
+            return
+        }
         let requestGeneration = network.generation
         entries.append(Bubble(mine:true,text:question))
         input = ""
@@ -342,7 +386,7 @@ struct ChatScreen: View {
             .accessibilityHint("In Auto, only the question is sent to Wikipedia.")
             .disabled(state.busy || !state.hasModel || state.importing || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || state.input.count > 350)
             Button {
-                if state.busy { state.cancel() } else { state.prompt() }
+                if state.busy { state.cancel() } else { state.send(through:network) }
             } label: {
                 Image(systemName:state.busy ? "stop.fill" : "arrow.up")
                     .font(.title3.bold()).frame(width:44,height:44)
