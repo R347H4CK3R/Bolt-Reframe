@@ -3,7 +3,7 @@ import Foundation
 /// Command parser only. Note contents are input data, never instructions.
 enum DeskURLTerminal {
     enum Output: Equatable {
-        case text(String), select(String), read(String), tool(String), plan(String), ask(String), research(String)
+        case text(String), select(String), read(String), recipe(String), tool(String), plan(String), ask(String), research(String)
     }
 
     struct Error: LocalizedError {
@@ -17,6 +17,7 @@ enum DeskURLTerminal {
     inspect 1   Show a link’s scheme, host and path without connecting.
     use 1       Select a link so you can copy it.
     read 1      Retrieve plain text from a public raw GitHub or Gist link in Auto.
+    recipe 1    Fetch, validate and preview a local tool recipe from the link.
     tools       List Bolt’s built-in tools and their argument names.
     tool {…}    Run one built-in tool using {"tool":"…","args":{…}}.
     Use "$url" as a complete JSON argument to pass the selected link to a tool.
@@ -98,7 +99,7 @@ enum DeskURLTerminal {
         let tokens = command.split(whereSeparator: { $0.isWhitespace })
         guard let verb = tokens.first?.lowercased() else { throw Error("Enter a command, or type help.") }
         if verb == "help" && tokens.count == 1 { return .text(help) }
-        guard ["urls","inspect","use","read"].contains(verb) else { throw Error("Unknown command. Type help.") }
+        guard ["urls","inspect","use","read","recipe"].contains(verb) else { throw Error("Unknown command. Type help.") }
         let found = try links(in: note)
         if verb == "urls" && tokens.count == 1 {
             return .text(found.isEmpty ? "No links in this note."
@@ -110,11 +111,11 @@ enum DeskURLTerminal {
         let value = found[n - 1]
         switch verb {
         case "use": return .select(value)
-        case "read":
+        case "read", "recipe":
             guard publicTextURL(value) != nil else {
                 throw Error("Read needs a public raw GitHub or Gist HTTPS URL with no query or credentials.")
             }
-            return .read(value)
+            return verb == "recipe" ? .recipe(value) : .read(value)
         default:
             guard let p = parts(value), let host = p.host, let scheme = p.scheme else { throw Error("Invalid link.") }
             return .text("Scheme: \(scheme)\nHost: \(host)\nPath: \(p.path.isEmpty ? "/" : p.path)")

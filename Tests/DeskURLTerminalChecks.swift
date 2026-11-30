@@ -8,7 +8,8 @@ import Foundation
         precondition(tryValue("use 2", note) == .select("https://raw.githubusercontent.com/example/repo/main/readme.md"))
         precondition(tryValue("inspect 1", note) == .text("Scheme: https\nHost: example.com\nPath: /path"))
         precondition(tryValue("read 2", note) == .read("https://raw.githubusercontent.com/example/repo/main/readme.md"))
-        for command in ["read 1", "use -1", "use 0", "use 3", "use 1; rm -r", "read https://example.com", "curl https://example.com", "read 2 extra"] {
+        precondition(tryValue("recipe 2", note) == .recipe("https://raw.githubusercontent.com/example/repo/main/readme.md"))
+        for command in ["recipe 1", "read 1", "use -1", "use 0", "use 3", "use 1; rm -r", "read https://example.com", "curl https://example.com", "read 2 extra"] {
             do { _ = try DeskURLTerminal.run(command, note: note); fatalError("Unexpected success: \(command)") }
             catch is DeskURLTerminal.Error { }
         }
@@ -33,6 +34,12 @@ import Foundation
         } else { fatalError("URL did not reach the installed tool") }
         precondition(tryValue("ask summarize files", note) == .ask("summarize files"))
         precondition(tryValue("research water towers", note) == .research("water towers"))
+        let reviewed = try DeskRecipe.opened(Data(#"{"version":1,"name":"Sum","steps":[{"tool":"calculate","args":{"left":"2","right":"9","operation":"add"}}]}"#.utf8))
+        let result = try reviewed.run(in: ToolCore(folder: FileManager.default.temporaryDirectory))
+        precondition(result.contains("calculate") && result.contains("11"))
+        let executable = Data(#"{"version":1,"name":"Run command","steps":[{"tool":"shell","args":{"command":"echo nope"}}]}"#.utf8)
+        do { _ = try DeskRecipe.opened(executable); fatalError("Accepted unregistered executable") }
+        catch is OneKitError { }
         print("URL terminal: list, inspect, select, explicit read and rejection checks passed")
     }
 

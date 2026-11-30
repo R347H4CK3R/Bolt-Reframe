@@ -134,26 +134,37 @@ struct DeskScreen: View {
             case .plan(let json):
                 reviewPlan = try DeskRecipe.opened(Data(json.utf8))
                 showPlanReview = true
-            case .read(let value):
-                guard network.mode == .auto else { terminalOutput = "Offline mode is on. No link was opened."; return }
-                guard let url = DeskURLTerminal.publicTextURL(value) else { return }
-                let generation = network.generation
-                terminalOutput = "Reading public text…"
-                urlRead = Task { @MainActor in
-                    do {
-                        let content = try await network.publicDeskText(url)
-                        try Task.checkCancellation()
-                        guard network.generation == generation else { return }
-                        terminalOutput = content.isEmpty ? "The link returned empty text." : content
-                        urlRead = nil
-                    } catch {
-                        guard !Task.isCancelled, network.generation == generation else { return }
-                        terminalOutput = "Couldn’t read public text. Nothing was opened or run."
-                        urlRead = nil
-                    }
-                }
+            case .recipe(let value): readLink(value, asRecipe: true)
+            case .read(let value): readLink(value, asRecipe: false)
             }
         } catch { terminalOutput = error.localizedDescription }
+    }
+
+    private func readLink(_ value: String, asRecipe: Bool) {
+        guard network.mode == .auto else { terminalOutput = "Offline mode is on. No link was opened."; return }
+        guard let url = DeskURLTerminal.publicTextURL(value) else { return }
+        let generation = network.generation
+        terminalOutput = asRecipe ? "Checking the public recipe…" : "Reading public text…"
+        urlRead = Task { @MainActor in
+            do {
+                let content = try await network.publicDeskText(url)
+                try Task.checkCancellation()
+                guard network.generation == generation else { return }
+                if asRecipe {
+                    let candidate = try DeskRecipe.opened(Data(content.utf8))
+                    reviewPlan = candidate
+                    showPlanReview = true
+                    terminalOutput = "Recipe validated. Review the local steps before running."
+                } else {
+                    terminalOutput = content.isEmpty ? "The link returned empty text." : content
+                }
+                urlRead = nil
+            } catch {
+                guard !Task.isCancelled, network.generation == generation else { return }
+                terminalOutput = asRecipe ? "Recipe rejected or unavailable. No tools were run." : "Couldn’t read public text. Nothing was run."
+                urlRead = nil
+            }
+        }
     }
 
     private func askBolt(_ goal: String) {
