@@ -4,6 +4,7 @@ import XCTest
 final class BoltDeskUITests: XCTestCase {
     func testDeskHomeRunsNoteURLsInItsTerminal() {
         let app = XCUIApplication()
+        app.launchArguments.append("--bolt-desk-paste-fixture")
         app.launch()
         let tab = app.tabBars.buttons["Desk"]
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
@@ -11,8 +12,13 @@ final class BoltDeskUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Virtual Desk"].waitForExistence(timeout: 10))
         let note = app.textViews["Note contents"]
         XCTAssertTrue(note.waitForExistence(timeout: 10))
-        note.tap()
-        note.typeText("https://example.com/manual")
+        let paste = app.buttons["bolt-note-paste"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 10))
+        XCTAssertTrue(paste.isHittable)
+        paste.tap()
+        let matchesNote = NSPredicate(format: "value == %@", "https://example.com/manual")
+        let exact = XCTNSPredicateExpectation(predicate: matchesNote, object: note)
+        XCTAssertEqual(XCTWaiter.wait(for: [exact], timeout: 12), .completed, "Paste must preserve the full URL")
         let command = app.textFields["bolt-terminal-input"]
         for _ in 0..<3 where !command.isHittable { app.swipeUp() }
         XCTAssertTrue(command.isHittable)
@@ -20,7 +26,7 @@ final class BoltDeskUITests: XCTestCase {
         command.typeText("urls\n")
         let result = app.staticTexts["bolt-terminal-output"]
         XCTAssertTrue(result.waitForExistence(timeout: 10))
-        XCTAssertTrue(result.label.contains("1. https://example.com/manual"))
+        XCTAssertEqual(result.label, "1. https://example.com/manual")
         if !result.isHittable { app.swipeUp() }
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = "Bolt-020-Desk-Note-Terminal"

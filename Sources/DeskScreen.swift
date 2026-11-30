@@ -42,7 +42,22 @@ struct DeskScreen: View {
                 }
                 Section("Private notes") {
                     TextField("Note name",text:$filename)
-                    TextEditor(text:$bodyText).frame(minHeight:72).accessibilityLabel("Note contents")
+                    TextEditor(text: $bodyText)
+                        .frame(minHeight: 72)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityLabel("Note contents")
+                    PasteButton(payloadType: String.self) { items in
+                        guard let text = items.first, !text.isEmpty else { return }
+                        let next = bodyText.isEmpty ? text : bodyText + "\n" + text
+                        guard next.utf8.count <= DeskCore.sizeLimit else {
+                            status = "That text won’t fit. Notes are limited to 8,000 bytes."
+                            return
+                        }
+                        bodyText = next
+                        status = "Pasted into this note. No link was opened."
+                    }
+                    .accessibilityIdentifier("bolt-note-paste")
                     Button("Save note",systemImage:"square.and.arrow.down") {
                         withDesk { try $0.saveFromUser(filename,bodyText);status="Note saved locally." }
                     }
@@ -123,7 +138,14 @@ struct DeskScreen: View {
             } message: { recipe in
                 Text("\(recipe.name)\n\n\(recipe.steps.map(\.tool).joined(separator: " → "))\n\nNo network or iOS system commands.")
             }
-            .onAppear { withDesk { _ in } }
+            .onAppear {
+                withDesk { _ in }
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("--bolt-desk-paste-fixture") {
+                    UIPasteboard.general.string = "https://example.com/manual"
+                }
+                #endif
+            }
             .onDisappear { stopReading() }
             .onChange(of: network.generation) { _, _ in stopReading() }
             .onChange(of: bodyText) { _, _ in selectedURL = nil; stopReading() }
