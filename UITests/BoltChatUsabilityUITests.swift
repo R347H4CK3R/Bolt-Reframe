@@ -118,5 +118,17 @@ final class BoltChatUsabilityUITests: XCTestCase {
         story.name = "Bolt-021-Image-Storyboard"
         story.lifetime = .keepAlways
         add(story)
+        let stop = app.buttons["Stop"]
+        if stop.exists && stop.isHittable { stop.tap() }
+        let render = app.buttons["bolt-render-mp4"]
+        for _ in 0..<5 where !(render.exists && render.isHittable) { app.swipeUp() }
+        XCTAssertTrue(render.isHittable)
+        render.tap()
+        let share = app.buttons["bolt-share-mp4"]
+        XCTAssertTrue(share.waitForExistence(timeout: 40), "Only a validated H.264 MP4 may expose the share action")
+        let video = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        video.name = "Bolt-021-Storyboard-MP4"
+        video.lifetime = .keepAlways
+        add(video)
     }
 }
