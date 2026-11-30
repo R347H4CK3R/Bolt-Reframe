@@ -62,10 +62,13 @@ private final class ChatState: ObservableObject {
 
     init() {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--bolt-article-offline-fixture"),
-           let url = URL(string: "https://en.wikipedia.org/?curid=3901") {
+        let arguments = ProcessInfo.processInfo.arguments
+        let fixture: (Int, String)? = arguments.contains("--bolt-article-offline-fixture")
+            ? (3901, "Test article: coastal geology")
+            : arguments.contains("--bolt-article-live-fixture") ? (12, "Public Wikipedia page 12") : nil
+        if let (id, title) = fixture, let url = URL(string: "https://en.wikipedia.org/?curid=\(id)") {
             entries = [Bubble(mine: false, text: "Test citation for the Wikipedia follow flow.",
-                              sources: [BoltReference(id: 3901, title: "Test article: coastal geology", excerpt: "", url: url)])]
+                              sources: [BoltReference(id: id, title: title, excerpt: "", url: url)])]
         }
         #endif
     }

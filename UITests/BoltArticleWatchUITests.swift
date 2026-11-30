@@ -2,6 +2,42 @@ import XCTest
 
 @MainActor
 final class BoltArticleWatchUITests: XCTestCase {
+    func testLiveRevisionAppearsInMemory() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--bolt-article-live-fixture", "-bolt.connection.mode", "auto"]
+        app.launch()
+        let follow = app.buttons["bolt-wiki-follow-12"]
+        if !follow.isHittable { app.swipeUp() }
+        XCTAssertTrue(follow.waitForExistence(timeout: 15))
+        XCTAssertTrue(follow.isEnabled)
+        follow.tap()
+
+        let tab = app.tabBars.buttons["Memory"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        let article = app.descendants(matching: .any)["Public Wikipedia page 12"].firstMatch
+        if !article.isHittable { app.swipeUp() }
+        XCTAssertTrue(article.waitForExistence(timeout: 15))
+        let editDate = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Last edited:")).firstMatch
+        XCTAssertTrue(editDate.waitForExistence(timeout: 25), "Expected a real last-edit date from Wikipedia")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        if !article.isHittable { app.swipeUp() }
+        XCTAssertTrue(article.waitForExistence(timeout: 15))
+        XCTAssertTrue(editDate.waitForExistence(timeout: 10))
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = "Bolt-Wikipedia-Watch-Live-Simulator"
+        picture.lifetime = .keepAlways
+        add(picture)
+        let remove = app.buttons["Unfollow article"]
+        if !remove.isHittable { app.swipeUp() }
+        XCTAssertTrue(remove.waitForExistence(timeout: 10))
+        remove.tap()
+        XCTAssertTrue(article.waitForNonExistence(timeout: 10))
+    }
+
     func testFollowOfflineThenRelaunchAndUnfollow() {
         let app = XCUIApplication()
         app.launchArguments = ["--bolt-article-offline-fixture", "-bolt.connection.mode", "offline"]
