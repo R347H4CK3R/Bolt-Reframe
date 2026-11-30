@@ -1,0 +1,16 @@
+name: Verify public Wiki revision experiment
+on:
+  push:
+    branches: [experiment/public-wiki-revisions]
+permissions:
+  contents: read
+jobs:
+  swift:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Swift 6 prototype and run offline fixtures
+        run: |
+          swiftc -swift-version 6 Experiments/PublicWikiRevision/WikiRevision.swift Experiments/PublicWikiRevision/Checks.swift -o /tmp/wiki-revision-check
+          /tmp/wiki-revision-check
