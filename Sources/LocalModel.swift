@@ -76,6 +76,14 @@ actor LocalModel {
         return ModelReply(text:"I stopped after three tool calls. You can review the actual results below.",trace:trace,embeddedToolCount:embedded)
     }
 
+    // Synchronous actor-isolated operation: chat and drafts cannot load Qwen until photo cleanup returns.
+    func studioPhoto(folder: URL, prompt: String, seed: UInt32,
+                     progress: @Sendable (Int, Int) -> Void) throws -> Data {
+        try Task.checkCancellation()
+        unload()
+        return try BoltNativePhoto.makePNG(folder: folder, text: prompt, seed: seed, progress: progress)
+    }
+
     func studioDraft(_ request: BoltStudioDraft, file: URL) throws -> String {
         try Task.checkCancellation()
         let native = try load(file)

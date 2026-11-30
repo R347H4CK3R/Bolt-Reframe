@@ -28,6 +28,8 @@ jobs:
           "$RUNNER_TEMP/bolt-storyboard-movie"
           swiftc -swift-version 6 Sources/BoltStudioDraft.swift Tests/StudioDraftChecks.swift -o "$RUNNER_TEMP/bolt-studio-draft"
           "$RUNNER_TEMP/bolt-studio-draft"
+          swiftc -swift-version 6 Sources/BoltPhotoPack.swift Tests/StudioPhotoPackChecks.swift -o "$RUNNER_TEMP/bolt-photo-pack"
+          "$RUNNER_TEMP/bolt-photo-pack"
           swiftc -swift-version 6 Sources/CapabilityRouter.swift Tests/CapabilityRoutingChecks.swift -o "$RUNNER_TEMP/bolt-tool-routing"
           "$RUNNER_TEMP/bolt-tool-routing"
           swiftc -swift-version 6 Sources/DeskURLTerminal.swift Sources/ToolCore.swift Sources/ToolManifest.swift Sources/UtilityCore.swift Sources/DeskCore.swift Sources/DeskRecipe.swift Tests/DeskURLTerminalChecks.swift -o "$RUNNER_TEMP/bolt-url-terminal"
