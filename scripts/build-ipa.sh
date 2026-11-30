@@ -23,7 +23,7 @@ app="$PWD/build/derived/Build/Products/Release-iphoneos/Bolt.app"
 test -f "$app/Bolt"
 test "$(lipo -archs "$app/Bolt")" = arm64
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = com.nickel.boltreframe
-test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 8
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 9
 test ! -f "$app/embedded.mobileprovision"
 test -f "$app/Frameworks/llama.framework/llama"
 test -f "$app/onekit-tools.json"

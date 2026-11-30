@@ -1,20 +1,39 @@
 import SwiftUI
+import BackgroundTasks
 import UniformTypeIdentifiers
 import UIKit
 
 @main
 struct BoltApp: App {
     @StateObject private var network = BoltNetwork()
+    @StateObject private var memory = BoltMemoryState()
+    @Environment(\.scenePhase) private var scenePhase
     var body: some Scene {
         WindowGroup {
             TabView {
                 ChatScreen().tabItem { Label("Assistant",systemImage:"bolt.fill") }
+                BoltMemoryScreen().tabItem { Label("Memory",systemImage:"bookmark.fill") }
                 LearnScreen().tabItem { Label("Learn",systemImage:"chart.line.uptrend.xyaxis") }
                 BoltToolbox().tabItem { Label("Toolbox",systemImage:"square.grid.2x2.fill") }
             }
             .tint(Color(red:0.49,green:0.72,blue:1))
             .preferredColorScheme(.dark)
             .environmentObject(network)
+            .environmentObject(memory)
+            .task(id:scenePhase) {
+                if scenePhase == .background {memory.schedule(network.mode)}
+                guard scenePhase == .active else {return}
+                while !Task.isCancelled {
+                    await memory.refresh(through:network)
+                    do {try await Task.sleep(for:.seconds(1800))}
+                    catch {break}
+                }
+            }
+            .onChange(of:network.generation) { _,_ in memory.schedule(network.mode) }
+        }
+        .backgroundTask(.appRefresh(BoltMemoryState.refreshID)) {
+            await memory.refresh(through:network,limit:2)
+            await memory.schedule(network.mode)
         }
     }
 }
@@ -41,12 +60,12 @@ private final class ChatState: ObservableObject {
     private var task: Task<Void,Never>?
     private let model = LocalModel()
 
-    func send(through network: BoltNetwork) {
+    func send(through network: BoltNetwork, memories:[String]) {
         let question = input.trimmingCharacters(in:.whitespacesAndNewlines)
         if let query = BoltReleaseQuery.parse(question) {
             release(question:question,query:query,network:network)
         } else {
-            prompt()
+            prompt(memories:memories)
         }
     }
 
@@ -148,7 +167,7 @@ private final class ChatState: ObservableObject {
         hasModel = active != nil
         modelName = active?.lastPathComponent == Storage.packedModelFileName ? "BoltCore · 35 tools" : "Local model"
     }
-    func prompt(_ replacement: String? = nil) {
+    func prompt(_ replacement: String? = nil,memories:[String]=[]) {
         let text = (replacement ?? input).trimmingCharacters(in:.whitespacesAndNewlines)
         guard hasModel, !busy, !importing, !text.isEmpty else { return }
         guard text.count <= 850 else { status = "Keep this first version to 850 characters per request.";return }
@@ -161,7 +180,7 @@ private final class ChatState: ObservableObject {
             defer { busy = false; task = nil }
             do {
                 guard let active=try Storage.activeModel() else { throw OneKitError.message("Model not available.") }
-                let reply = try await model.answer(text,file:active,workspace:Storage.workspace(),prior:context)
+                let reply = try await model.answer(text,file:active,workspace:Storage.workspace(),prior:context,memories:memories)
                 try Task.checkCancellation()
                 entries.append(Bubble(mine:false,text:reply.text,trace:reply.trace))
                 recent = [(text,reply.text)]
@@ -254,6 +273,7 @@ private final class ChatState: ObservableObject {
 }
 
 struct ChatScreen: View {
+    @EnvironmentObject private var memory:BoltMemoryState
     @EnvironmentObject private var network: BoltNetwork
     @StateObject private var state = ChatState()
     @State private var showPicker = false
@@ -417,7 +437,7 @@ struct ChatScreen: View {
             .accessibilityHint("In Auto, only the question is sent to Wikipedia.")
             .disabled(state.busy || !state.hasModel || state.importing || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || state.input.count > 350)
             Button {
-                if state.busy { state.cancel() } else { state.send(through:network) }
+                if state.busy { state.cancel() } else { state.send(through:network,memories:memory.value?.relevant(to:state.input).map(\.text) ?? []) }
             } label: {
                 Image(systemName:state.busy ? "stop.fill" : "arrow.up")
                     .font(.title3.bold()).frame(width:44,height:44)

@@ -1,0 +1,151 @@
+import SwiftUI
+import BackgroundTasks
+import UIKit
+
+@MainActor
+final class BoltMemoryState: ObservableObject {
+    static let refreshID = "com.nickel.boltreframe.memory-refresh"
+    @Published private(set) var value:BoltMemory?
+    @Published private(set) var problem:String?
+    @Published private(set) var checking = false
+    @Published private(set) var backgroundNote:String?
+
+    init() {
+        do {value=try BoltMemory.open(Storage.home().appendingPathComponent("Memory/memory-v1.json"))}
+        catch {problem="Couldn’t open saved memory. No data was replaced."}
+    }
+
+    @discardableResult
+    func change(_ apply:(inout BoltMemory)throws->Void) -> Bool {
+        guard var next=value else {return false}
+        do {
+            try apply(&next)
+            value=next
+            problem=nil
+            return true
+        } catch BoltMemoryError.full {
+            problem="Memory is full. Remove a saved item before adding another."
+        } catch BoltMemoryError.tooLong {
+            problem="That note is too long. Save it as two shorter notes."
+        } catch BoltMemoryError.empty {
+            problem="Enter something to remember."
+        } catch {
+            problem="Couldn’t save the change."
+        }
+        return false
+    }
+
+    func refresh(through network:BoltNetwork,only:PublicReleaseKey?=nil,limit:Int=8) async {
+        guard network.mode == .auto, !checking, !Task.isCancelled else {return}
+        let keys=only.map {[$0]} ?? value?.due(at:Date(),limit:limit) ?? []
+        guard !keys.isEmpty else {return}
+        checking=true
+        defer {checking=false}
+        let generation=network.generation
+        for key in keys {
+            guard network.mode == .auto, network.generation == generation, !Task.isCancelled,
+                  value?.watches.contains(where:{$0.key==key}) == true,
+                  let query=BoltReleaseQuery.parse("latest GitHub release "+key.slug) else {continue}
+            do {
+                let result=try await network.latestPublicRelease(query)
+                try Task.checkCancellation()
+                guard network.generation==generation,network.mode == .auto else {return}
+                change {try $0.record(key,tag:result.tag,page:result.page,now:Date())}
+            } catch {
+                guard network.generation==generation,network.mode == .auto,!Task.isCancelled else {return}
+                change {try $0.failed(key,now:Date())}
+            }
+        }
+    }
+
+    func schedule(_ mode:BoltConnectionMode) {
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier:Self.refreshID)
+        guard mode == .auto,value?.watches.isEmpty == false else {
+            backgroundNote=nil
+            return
+        }
+        guard UIApplication.shared.backgroundRefreshStatus == .available else {
+            backgroundNote="Background refresh is off. Bolt checks when you open it."
+            return
+        }
+        let later=BGAppRefreshTaskRequest(identifier:Self.refreshID)
+        // Bounded batches can catch up several entries. The store enforces the actual per-source cadence.
+        later.earliestBeginDate=Date(timeIntervalSinceNow:3*3600)
+        do {
+            try BGTaskScheduler.shared.submit(later)
+            backgroundNote=nil
+        } catch {
+            backgroundNote="Background scheduling is unavailable here. Bolt checks when you open it."
+        }
+    }
+}
+
+struct BoltMemoryScreen: View {
+    @EnvironmentObject private var network:BoltNetwork
+    @EnvironmentObject private var memory:BoltMemoryState
+    @State private var draft=""
+    @State private var slug=""
+    @State private var badSource=false
+
+    var body:some View {
+        NavigationStack {
+            List {
+                if let problem=memory.problem { Text(problem).foregroundStyle(.orange) }
+                Section {
+                    TextField("Something to remember",text:$draft,axis:.vertical).lineLimit(2...4)
+                    Button("Save private note",systemImage:"plus") {
+                        if memory.change({try $0.remember(draft,now:Date())}) {draft=""}
+                    }
+                    .disabled(draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    ForEach(memory.value?.notes ?? []) {note in
+                        VStack(alignment:.leading) {
+                            Text(note.text)
+                            Text(note.saved,style:.date).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .onDelete { offsets in
+                        let rows=memory.value?.notes ?? []
+                        for index in offsets where rows.indices.contains(index) {
+                            memory.change {try $0.remove(rows[index].id)}
+                        }
+                    }
+                } header: {Text("Private memory")}
+                  footer: {Text("Saved on this iPhone. Bolt can recall relevant notes in local chat. Web checks never receive these notes.")}
+                Section {
+                    TextField("Public GitHub owner/repo",text:$slug)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if badSource {Text("Use a public GitHub repository name, like owner/repo.").foregroundStyle(.orange)}
+                    Button("Follow releases",systemImage:"plus") {
+                        guard let key=PublicReleaseKey(slug) else {badSource=true;return}
+                        badSource=false
+                        guard memory.change({try $0.follow(key,now:Date())}) else {return}
+                        slug=""
+                        memory.schedule(network.mode)
+                        Task {await memory.refresh(through:network,only:key)}
+                    }
+                    ForEach(memory.value?.watches ?? []) {watch in
+                        VStack(alignment:.leading,spacing:6) {
+                            Text(watch.key.slug).font(.headline)
+                            if let page=watch.page,let tag=watch.tag {Link("Verified release: "+tag,destination:page)}
+                            if let checked=watch.checked {Text("Last verified: "+checked.formatted()).font(.caption)}
+                            if watch.needsRetry {Text("Check unavailable. Kept the last verified result.").font(.caption)}
+                            Button("Check now") {Task {await memory.refresh(through:network,only:watch.key)}}
+                                .disabled(network.mode == .offline || memory.checking)
+                        }
+                    }
+                    .onDelete { offsets in
+                        let rows=memory.value?.watches ?? []
+                        for index in offsets where rows.indices.contains(index) {memory.change {try $0.unfollow(rows[index].key)}}
+                        memory.schedule(network.mode)
+                    }
+                } header: {Text("Daily public checks")}
+                  footer: {
+                    Text(network.mode == .offline ? "Offline: no web checks." :
+                         memory.backgroundNote ?? "Checks are due daily. iOS chooses when to run them in the background; Bolt catches up when you open it.")
+                }
+            }
+            .navigationTitle("Memory")
+            .toolbar {EditButton()}
+        }
+    }
+}

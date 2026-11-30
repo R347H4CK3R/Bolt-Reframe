@@ -1,0 +1,36 @@
+name: Verify Bolt memory
+on:
+  push:
+    branches: [verify/bolt-memory-v018]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe'
+    runs-on: macos-15
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run memory contract on Swift 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          if swiftc -swift-version 6 Tests/MemoryChecks.swift -o "$tmp/missing" 2>"$tmp/red"; then
+            echo "The contract did not depend on the implementation."
+            exit 1
+          fi
+          grep -F "cannot find 'BoltMemory' in scope" "$tmp/red"
+          swiftc -swift-version 6 Sources/BoltMemory.swift Tests/MemoryChecks.swift -o "$tmp/memory"
+          "$tmp/memory"
+          python3 -m unittest discover -s Tests -p 'test_build_contract.py'
+      - run: brew install xcodegen
+      - name: Compile the iPhone app and validate background declaration
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build-ipa.sh --compile-only
+          plist=build/derived/Build/Products/Release-iphoneos/Bolt.app/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print UIBackgroundModes:0' "$plist")" = fetch
+          test "$(/usr/libexec/PlistBuddy -c 'Print BGTaskSchedulerPermittedIdentifiers:0' "$plist")" = com.nickel.boltreframe.memory-refresh
