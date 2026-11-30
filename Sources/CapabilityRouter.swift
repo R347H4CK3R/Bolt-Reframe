@@ -98,7 +98,7 @@ struct CapabilityRouter: Sendable {
 struct CapabilityDataDownloader {
     let router: CapabilityRouter
 
-    func fetchApprovedPack(_ id: String, allowsNetwork: Bool) async throws -> ToolPresetPack {
+    func fetchApprovedPack(_ id: String, allowsNetwork: Bool) async throws -> Data {
         guard allowsNetwork, case let .verifiedData(source) = router.resolve(id) else {
             throw CapabilityRouter.PackError.denied
         }
@@ -115,7 +115,7 @@ struct CapabilityDataDownloader {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.url == source.url, http.mimeType == "application/json"
+              http.url == source.url, ["application/json", "text/plain"].contains(http.mimeType ?? "")
         else { throw CapabilityRouter.PackError.denied }
         guard http.expectedContentLength <= Int64(CapabilityRouter.maximumPackBytes) else {
             throw CapabilityRouter.PackError.oversized
@@ -125,7 +125,8 @@ struct CapabilityDataDownloader {
             guard data.count < CapabilityRouter.maximumPackBytes else { throw CapabilityRouter.PackError.oversized }
             data.append(byte)
         }
-        return try router.verifyPack(data, source: source)
+        _ = try router.verifyPack(data, source: source)
+        return data
     }
 
     private final class NoRedirect: NSObject, URLSessionTaskDelegate, Sendable {

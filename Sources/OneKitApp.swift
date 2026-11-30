@@ -563,7 +563,7 @@ struct ChatScreen: View {
         .sheet(item: $chatAction) { action in
             switch action {
             case .imageStudio: BoltImageStudioView(prompt: studioPrompt)
-            case .toolFinder: BoltToolFinder()
+            case .toolFinder: BoltToolFinder(fetchSuggestedPack: studioPrompt.lowercased().contains("quick text tools"))
             }
         }
         .sheet(isPresented: $showChatHistory) { historySheet }

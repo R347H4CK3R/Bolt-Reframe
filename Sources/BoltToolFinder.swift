@@ -1,6 +1,16 @@
 import SwiftUI
 
 struct BoltToolFinder: View {
+    var fetchSuggestedPack = false
+    @State private var pack: ToolPresetPack?
+    @State private var packMessage = "Five presets for the tools already in Bolt."
+    @State private var packTask: Task<Void, Never>?
+    @State private var packAttempt: UUID?
+    private static let packID = "quick_text_tools"
+    private static let packSource = ToolDataSource(
+        url: URL(string: "https://raw.githubusercontent.com/R347H4CK3R/Bolt-Reframe/def73371ac01e9e05c16068635496586f2275929/ModelPack/quick-text-tools.json")!,
+        sha256: "9414436da3d96e4730e74fb1d9b6edfc4fc842ab86e28aec8f2cd74fdea229c6"
+    )!
     @EnvironmentObject private var network: BoltNetwork
     @Environment(\.dismiss) private var dismiss
     @State private var filter = ""
@@ -9,7 +19,7 @@ struct BoltToolFinder: View {
 
     private static let router = CapabilityRouter(
         builtIn: Set(ToolManifest.expected.map(\.name)),
-        presetSources: [:],
+        presetSources: [packID: packSource],
         handoffs: ["shortcuts": "https://apps.apple.com/us/app/shortcuts/id1462947752"]
     )
 
@@ -27,6 +37,17 @@ struct BoltToolFinder: View {
                                 selectedTool = tool.name
                             }
                         }
+                    }
+                }
+                Section("Quick Text Tools") {
+                    Text(packMessage).font(.footnote).foregroundStyle(.secondary)
+                    if let pack {
+                        ForEach(Array(pack.entries.enumerated()), id: \.offset) { item in
+                            Button(item.element.title, systemImage: "checkmark.seal") { selectedTool = item.element.tool }
+                        }
+                    } else {
+                        Button("Get verified presets", systemImage: "arrow.down.circle") { getPack() }
+                            .disabled(network.mode == .offline || packTask != nil)
                     }
                 }
                 Section("Add a recipe, not executable code") {
@@ -52,6 +73,60 @@ struct BoltToolFinder: View {
                 Text("Ask Bolt: Use \(selectedTool ?? "this tool") to…")
             }
             .sheet(isPresented: $showRecipes) { RecipeScreen() }
+            .onAppear {
+                loadPack()
+                if fetchSuggestedPack && pack == nil && network.mode == .auto { getPack() }
+            }
+            .onChange(of: network.generation) { _, _ in stopPack() }
+            .onDisappear { stopPack() }
         }
     }
+    private func localPack() throws -> URL {
+        try Storage.home().appendingPathComponent("QuickTextTools.json")
+    }
+
+    private func loadPack() {
+        guard let url = try? localPack(),
+              let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true,
+              let size = info.fileSize, size <= CapabilityRouter.maximumPackBytes,
+              let data = try? Data(contentsOf: url),
+              let loaded = try? Self.router.verifyPack(data, source: Self.packSource) else { return }
+        pack = loaded
+        packMessage = "Verified and saved on this iPhone. These presets work offline."
+    }
+
+    private func getPack() {
+        guard network.mode == .auto, packTask == nil else { return }
+        packMessage = "Checking the approved preset pack…"
+        let id = network.generation
+        let attempt = UUID()
+        packAttempt = attempt
+        packTask = Task { @MainActor in
+            defer { if packAttempt == attempt { packTask = nil; packAttempt = nil } }
+            do {
+                let bytes = try await CapabilityDataDownloader(router: Self.router)
+                    .fetchApprovedPack(Self.packID, allowsNetwork: true)
+                try Task.checkCancellation()
+                guard packAttempt == attempt, network.mode == .auto, network.generation == id else { return }
+                let loaded = try Self.router.verifyPack(bytes, source: Self.packSource)
+                try bytes.write(to: localPack(), options: [.atomic, .completeFileProtection])
+                pack = loaded
+                packMessage = "Verified and saved on this iPhone. These presets work offline."
+            } catch is CancellationError {
+                if packAttempt == attempt, network.generation == id { packMessage = "Download stopped." }
+            } catch {
+                if packAttempt == attempt, network.generation == id { packMessage = "Could not verify the download. No preset was installed." }
+            }
+        }
+    }
+
+    private func stopPack() {
+        guard packTask != nil else { return }
+        packAttempt = nil
+        packTask?.cancel()
+        packTask = nil
+        packMessage = "Download stopped."
+    }
+
 }
