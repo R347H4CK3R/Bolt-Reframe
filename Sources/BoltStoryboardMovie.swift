@@ -80,14 +80,24 @@ enum BoltStoryboardMovie {
         guard writer.status == .completed,
               let size = try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               (1024..<80_000_000).contains(size) else { throw writer.error ?? Failure.output }
+        try await verify(destination, seconds: Double(plan.totalFrames) / Double(plan.fps), width: width, height: height)
+        try Task.checkCancellation()
+        success = true
+        progress(1)
+    }
+
+    nonisolated private static func verify(_ destination: URL, seconds: Double, width: Int, height: Int) async throws {
         let asset = AVURLAsset(url: destination)
         let duration = try await asset.load(.duration).seconds
-        guard abs(duration - Double(plan.totalFrames) / Double(plan.fps)) <= 0.09,
+        guard abs(duration - seconds) <= 0.09,
               let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.output }
         let dimensions = try await track.load(.naturalSize)
         guard dimensions.width == CGFloat(width), dimensions.height == CGFloat(height) else { throw Failure.output }
-        success = true
-        progress(1)
+        let decoder = AVAssetImageGenerator(asset: asset)
+        decoder.requestedTimeToleranceBefore = .zero
+        decoder.requestedTimeToleranceAfter = .zero
+        let picture = try await decoder.image(at: CMTime(value: 1, timescale: 4)).image
+        guard picture.width == width, picture.height == height else { throw Failure.output }
     }
 
     private static func draw(_ image: CGImage, pool: CVPixelBufferPool, zoom: Double, width: Int, height: Int) -> CVPixelBuffer? {

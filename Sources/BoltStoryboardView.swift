@@ -15,7 +15,18 @@ struct BoltStoryboardView: View {
     @State private var movieFormat: BoltMoviePlan.Format = .wide
     @State private var movieTask: Task<Void, Never>?
     @State private var movieProgress = 0.0
-    @State private var movieURL: URL?
+    @State private var movieReceipt: MovieReceipt?
+
+    private struct MovieReceipt {
+        let file: URL
+        let source: BoltStoryboard
+        let format: BoltMoviePlan.Format
+    }
+
+    private var currentMovieURL: URL? {
+        guard let movieReceipt, movieReceipt.source == board, movieReceipt.format == movieFormat else { return nil }
+        return movieReceipt.file
+    }
 
     var body: some View {
         NavigationStack {
@@ -49,6 +60,7 @@ struct BoltStoryboardView: View {
                         ForEach(BoltMoviePlan.Format.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .disabled(movieTask != nil)
+                    .accessibilityIdentifier("bolt-mp4-layout")
                     if let movieTask {
                         ProgressView("Encoding MP4", value: movieProgress)
                         Button("Cancel MP4 export", role: .cancel) { movieTask.cancel() }
@@ -57,7 +69,7 @@ struct BoltStoryboardView: View {
                             .disabled(board.shots.isEmpty || player != nil)
                             .accessibilityIdentifier("bolt-render-mp4")
                     }
-                    if let movieURL {
+                    if let movieURL = currentMovieURL {
                         ShareLink(item: movieURL) { Label("Share MP4", systemImage: "square.and.arrow.up") }
                             .accessibilityIdentifier("bolt-share-mp4")
                     }
@@ -79,9 +91,10 @@ struct BoltStoryboardView: View {
             .onDisappear {
                 stop()
                 movieTask?.cancel()
-                if let movieURL { try? FileManager.default.removeItem(at: movieURL) }
-                movieURL = nil
+                discardMovie()
             }
+            .onChange(of: board) { _, _ in discardMovie() }
+            .onChange(of: movieFormat) { _, _ in discardMovie() }
             .fileExporter(isPresented: $showExport, document: exportFile,
                           contentType: .png, defaultFilename: "Bolt Storyboard") { result in
                 exportFile = nil
@@ -99,7 +112,7 @@ struct BoltStoryboardView: View {
                 get: { board.shots.first(where: { $0.id == shot.id })?.seconds ?? shot.seconds },
                 set: { board.duration(shot.id, seconds: $0) }
             ), in: 1...6)
-            .disabled(player != nil)
+            .disabled(player != nil || movieTask != nil)
             HStack {
                 Button("Earlier", systemImage: "arrow.up") { board.move(shot.id, by: -1) }.disabled(number == 0)
                 Button("Later", systemImage: "arrow.down") { board.move(shot.id, by: 1) }.disabled(number + 1 == board.shots.count)
@@ -107,7 +120,7 @@ struct BoltStoryboardView: View {
                 Button(role: .destructive) { board.remove(shot.id) } label: { Image(systemName: "trash") }
                     .accessibilityLabel("Remove shot \(number + 1)")
             }
-            .buttonStyle(.borderless).disabled(player != nil)
+            .buttonStyle(.borderless).disabled(player != nil || movieTask != nil)
         }
     }
 
@@ -140,12 +153,13 @@ struct BoltStoryboardView: View {
 
     private func renderMovie() {
         guard movieTask == nil else { return }
-        let shots = board.shots
+        let source = board
+        let format = movieFormat
+        let shots = source.shots
         do {
-            let plan = try BoltMoviePlan(durations: shots.map(\.seconds), format: movieFormat)
+            let plan = try BoltMoviePlan(durations: shots.map(\.seconds), format: format)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("Bolt-Storyboard-\(UUID().uuidString).mp4")
-            if let movieURL { try? FileManager.default.removeItem(at: movieURL) }
-            movieURL = nil
+            discardMovie()
             movieProgress = 0
             error = nil
             movieTask = Task { @MainActor in
@@ -154,7 +168,11 @@ struct BoltStoryboardView: View {
                     try await BoltStoryboardMovie.write(plan, to: url, image: { index in
                         scene(shots[index]).png().cgImage
                     }, progress: { movieProgress = $0 })
-                    movieURL = url
+                    guard !Task.isCancelled, source == board, format == movieFormat else {
+                        try? FileManager.default.removeItem(at: url)
+                        return
+                    }
+                    movieReceipt = MovieReceipt(file: url, source: source, format: format)
                 } catch is CancellationError {
                     error = "Video export cancelled."
                 } catch let failure {
@@ -164,6 +182,11 @@ struct BoltStoryboardView: View {
         } catch let failure {
             error = failure.localizedDescription
         }
+    }
+
+    private func discardMovie() {
+        if let movieReceipt { try? FileManager.default.removeItem(at: movieReceipt.file) }
+        movieReceipt = nil
     }
 
     private func export() {
