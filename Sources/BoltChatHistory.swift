@@ -64,6 +64,12 @@ struct BoltChatHistory {
             .sorted { $0.1 == $1.1 ? $0.0.uuidString < $1.0.uuidString : $0.1 > $1.1 }
             .map(\.0)
     }
+    func page(limit: Int) throws -> (rows: [Session], hasOlder: Bool) {
+        let all = try ids()
+        let count = max(1, limit)
+        return (all.prefix(count).compactMap { try? load($0) }, all.count > count)
+    }
+
     func delete(_ id: UUID) throws {
         let url = path(id)
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }

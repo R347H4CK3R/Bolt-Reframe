@@ -84,6 +84,7 @@ private final class ChatState: ObservableObject {
     private var chatID = UUID()
     private var historyDefaults = UserDefaults.standard
     private var suppressHistoryWrite = false
+    private var persistenceStart = 0
     private var ephemeralChat = false
     @Published private(set) var savesHistory = true
     @Published var historyIssue: String?
@@ -118,9 +119,9 @@ private final class ChatState: ObservableObject {
     }
 
     private func archiveEntries() {
-        guard !suppressHistoryWrite, savesHistory, let history, !entries.isEmpty else { return }
+        guard !suppressHistoryWrite, savesHistory, let history, entries.count > persistenceStart else { return }
         do {
-            let records: [BoltChatHistory.Entry] = entries.map { message in
+            let records: [BoltChatHistory.Entry] = entries.dropFirst(persistenceStart).map { message in
                 .init(isUser: message.mine, text: message.text, sources: message.sources.map {
                     .init(id: $0.id, title: $0.title, url: $0.url)
                 })
@@ -135,6 +136,7 @@ private final class ChatState: ObservableObject {
         suppressHistoryWrite = true
         defer { suppressHistoryWrite = false }
         chatID = session.id
+        persistenceStart = 0
         entries = session.entries.map { message in
             Bubble(mine: message.isUser, text: message.text, sources: message.sources.map {
                 BoltReference(id: $0.id, title: $0.title, excerpt: "", url: $0.url)
@@ -146,9 +148,9 @@ private final class ChatState: ObservableObject {
         input = ""
     }
 
-    func historyPage(limit: Int) -> [BoltChatHistory.Session] {
-        guard let history, let ids = try? history.ids() else { return [] }
-        return ids.prefix(max(1, limit)).compactMap { try? history.load($0) }
+    func historyPage(limit: Int) -> (rows: [BoltChatHistory.Session], hasOlder: Bool) {
+        guard let history, let page = try? history.page(limit: limit) else { return ([], false) }
+        return page
     }
     func openChat(_ session: BoltChatHistory.Session) {
         guard !busy, !importing else { return }
@@ -158,9 +160,14 @@ private final class ChatState: ObservableObject {
         status = "Opened saved chat."
     }
     func setHistorySaving(_ enabled: Bool) {
+        guard savesHistory != enabled else { return }
         savesHistory = enabled
-        if !ephemeralChat { historyDefaults.set(enabled, forKey: Self.saveKey) }
-        if enabled { archiveEntries() }
+        persistenceStart = entries.count
+        chatID = UUID()
+        if !ephemeralChat {
+            historyDefaults.set(enabled, forKey: Self.saveKey)
+            historyDefaults.removeObject(forKey: Self.archiveKey)
+        }
     }
     func deleteSavedChat(_ session: BoltChatHistory.Session) {
         do {
@@ -419,6 +426,7 @@ private final class ChatState: ObservableObject {
         if archive { archiveEntries() }
         chatID = UUID()
         if !ephemeralChat { historyDefaults.removeObject(forKey: Self.archiveKey) }
+        persistenceStart = 0
         entries = []; recent = []; input = ""; status = "New chat."
     }
 }
@@ -506,6 +514,12 @@ struct ChatScreen: View {
                     .accessibilityLabel("Chat history")
                     .accessibilityIdentifier("bolt-chat-history")
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: startChatExport) { Image(systemName: "square.and.arrow.up") }
+                        .accessibilityLabel("Export chat")
+                        .accessibilityIdentifier("bolt-export-chat")
+                        .disabled(state.entries.isEmpty || state.busy)
+                }
                 ToolbarItem(placement:.topBarTrailing) {
                     Menu {
                         Button(network.mode == .auto ? "Switch to Offline" : "Switch to Auto",
@@ -522,16 +536,8 @@ struct ChatScreen: View {
                         Button("Test all 35 tools",systemImage:"list.bullet.clipboard") {state.checkModel(full:true)}
                             .disabled(!state.hasModel || state.busy || state.importing)
                         Button("See tool list",systemImage:"wrench.and.screwdriver") { showTools=true }
-                        Button("Export chat", systemImage: "square.and.arrow.up") {
-                            let transcript = BoltChatExport.plainText(state.entries.map {
-                                .init(isUser: $0.mine, text: $0.text, sourceLinks: $0.sources.map { $0.url.absoluteString })
-                            })
-                            guard !transcript.isEmpty else { return }
-                            chatExport = BoltChatFile(text: transcript)
-                            showChatExport = true
-                        }
-                        .accessibilityIdentifier("bolt-export-chat")
-                        .disabled(state.entries.isEmpty || state.busy)
+                        Button("Export chat", systemImage: "square.and.arrow.up", action: startChatExport)
+                            .disabled(state.entries.isEmpty || state.busy)
                         Button("New chat",systemImage:"square.and.pencil") { state.newChat() }
                     } label: { Image(systemName:"ellipsis.circle") }
                     .accessibilityLabel("Tools and setup")
@@ -794,17 +800,34 @@ struct ChatScreen: View {
         .padding(.bottom,8)
     }
 
+    private func startChatExport() {
+        let transcript = BoltChatExport.plainText(state.entries.map {
+            .init(isUser: $0.mine, text: $0.text, sourceLinks: $0.sources.map { $0.url.absoluteString })
+        })
+        guard !transcript.isEmpty else { return }
+        composing = false
+        chatExport = BoltChatFile(text: transcript)
+        showChatExport = true
+    }
+
     private var historySheet: some View {
         NavigationStack {
             List {
                 Section {
                     Toggle("Save chats on this iPhone", isOn: Binding(get: { state.savesHistory },
                                                                     set: { state.setHistorySaving($0) }))
-                    Text("Saved chats stay until you delete them. Turn off saving to stop saving and recalling chat history; existing chats remain.")
+                    Button("New chat", systemImage: "square.and.pencil") {
+                        state.newChat()
+                        showChatHistory = false
+                    }
+                    .accessibilityIdentifier("bolt-history-new-chat")
+                    .disabled(state.busy || state.importing)
+                    Text("Turn off to stop saving and recalling chat history. Existing chats remain. Turning it back on saves only new messages.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if let issue = state.historyIssue { Text(issue).font(.footnote).foregroundStyle(.orange) }
                 }
-                let saved = state.historyPage(limit: historyLimit)
+                let page = state.historyPage(limit: historyLimit)
+                let saved = page.rows
                 Section("Recent chats") {
                     if saved.isEmpty {
                         ContentUnavailableView("No saved chats", systemImage: "bubble.left.and.bubble.right",
@@ -830,7 +853,7 @@ struct ChatScreen: View {
                             .disabled(state.busy || state.importing)
                         }
                     }
-                    if saved.count == historyLimit {
+                    if page.hasOlder {
                         Button("Show older chats", systemImage: "clock.arrow.circlepath") { historyLimit += 8 }
                     }
                 }

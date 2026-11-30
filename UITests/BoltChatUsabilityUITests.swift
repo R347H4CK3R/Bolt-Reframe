@@ -23,10 +23,10 @@ final class BoltChatUsabilityUITests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(answer.waitForExistence(timeout: 15), "Saved conversation must reappear after app restart")
-        let menu = app.buttons["bolt-setup-menu"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 10))
-        menu.tap()
-        app.buttons["New chat"].tap()
+        app.buttons["bolt-chat-history"].tap()
+        let newChat = app.buttons["bolt-history-new-chat"]
+        XCTAssertTrue(newChat.waitForExistence(timeout: 10))
+        newChat.tap()
         XCTAssertFalse(answer.exists)
         app.buttons["bolt-chat-history"].tap()
         let saved = app.buttons.containing(.staticText, identifier: query).firstMatch
@@ -37,7 +37,6 @@ final class BoltChatUsabilityUITests: XCTestCase {
         add(history)
         saved.tap()
         XCTAssertTrue(answer.waitForExistence(timeout: 10))
-        menu.tap()
         let export = app.buttons["bolt-export-chat"].firstMatch
         XCTAssertTrue(export.waitForExistence(timeout: 10))
         export.tap()

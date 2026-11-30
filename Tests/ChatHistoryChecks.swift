@@ -22,6 +22,18 @@ struct ChatHistoryChecks {
         try restored.delete(id)
         let removed = try store.load(id)
         precondition(removed == nil)
-        print("PASS chat history persistence, lookup privacy and deletion")
+        for _ in 0..<9 {
+            try store.save(.init(id: UUID(), updated: Date(), entries: [
+                .init(isUser: true, text: "A retained chat", sources: [])
+            ]))
+        }
+        let corrupt = UUID()
+        try Data("not JSON".utf8).write(to: folder.appendingPathComponent(corrupt.uuidString + ".json"))
+        let first = try store.page(limit: 8)
+        precondition(first.hasOlder)
+        let all = try store.page(limit: 16)
+        precondition(all.rows.count == 9 && !all.hasOlder)
+        precondition(FileManager.default.fileExists(atPath: folder.appendingPathComponent(corrupt.uuidString + ".json").path))
+        print("PASS chat history persistence, lookup privacy, deletion and corrupt-file pagination")
     }
 }

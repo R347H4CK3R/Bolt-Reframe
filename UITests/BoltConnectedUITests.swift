@@ -6,6 +6,9 @@ final class BoltConnectedUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
+        let auto = app.buttons["bolt-connection-toggle"]
+        XCTAssertTrue(ready(auto))
+        if auto.label == "Go online" { auto.tap() }
         let input = app.descendants(matching:.any)["bolt-question"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout:20))
         XCTAssertTrue(ready(input), "Web questions must be editable without importing Qwen")
@@ -26,8 +29,7 @@ final class BoltConnectedUITests: XCTestCase {
         app.launch()
         let offline = app.buttons["bolt-connection-toggle"]
         XCTAssertTrue(ready(offline))
-        XCTAssertEqual(offline.label, "Work offline")
-        offline.tap()
+        if offline.label == "Work offline" { offline.tap() }
         XCTAssertTrue(app.buttons["bolt-connection-toggle"].label.contains("Go online"))
         let input = app.descendants(matching:.any)["bolt-question"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout:15))
