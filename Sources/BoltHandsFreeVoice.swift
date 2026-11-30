@@ -48,19 +48,29 @@ private final class BoltVoiceDelegate: NSObject, AVSpeechSynthesizerDelegate {
 }
 
 private final class BoltVoiceInterruption {
-    private var token: (any NSObjectProtocol)?
+    private var tokens: [any NSObjectProtocol] = []
 
-    init(onBegan: @escaping @MainActor @Sendable () -> Void) {
-        token = NotificationCenter.default.addObserver(
+    init(onBegan: @escaping @MainActor @Sendable () -> Void,
+         onRouteLost: @escaping @MainActor @Sendable () -> Void) {
+        tokens.append(NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: nil
         ) { note in
             guard note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
                 AVAudioSession.InterruptionType.began.rawValue else { return }
             Task { @MainActor in onBegan() }
-        }
+        })
+        tokens.append(NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
+        ) { note in
+            guard let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  [AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+                   AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue,
+                   AVAudioSession.RouteChangeReason.noSuitableRouteForCategory.rawValue].contains(reason) else { return }
+            Task { @MainActor in onRouteLost() }
+        })
     }
 
-    deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+    deinit { for token in tokens { NotificationCenter.default.removeObserver(token) } }
 }
 
 @MainActor
@@ -74,6 +84,7 @@ final class BoltHandsFreeVoice: ObservableObject {
     private var captureID: UUID?
     private var speakingID: UUID?
     private var audioActive = false
+    private var ownsSpeakerOverride = false
     private var engine: AVAudioEngine?
     private var tapInstalled = false
     private var input: BoltVoiceInput?
@@ -91,10 +102,13 @@ final class BoltHandsFreeVoice: ObservableObject {
     private var listening = false
 
     init() {
-        observer = BoltVoiceInterruption { [weak self] in
+        observer = BoltVoiceInterruption(onBegan: { [weak self] in
             guard let self, self.active else { return }
             self.stop(reason: "Voice was interrupted. Tap the mic to restart.")
-        }
+        }, onRouteLost: { [weak self] in
+            guard let self, self.active else { return }
+            self.stop(reason: "The audio route changed. Tap the mic to restart.")
+        })
     }
 
     func start(turn: @escaping @MainActor (String) -> Void) async {
@@ -158,7 +172,18 @@ final class BoltHandsFreeVoice: ObservableObject {
 
         do {
             try activateAudio()
-            try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
+            let session = AVAudioSession.sharedInstance()
+            let route = session.currentRoute
+            let builtInOutput = !route.outputs.isEmpty && route.outputs.allSatisfy {
+                $0.portType == .builtInReceiver || $0.portType == .builtInSpeaker
+            }
+            let builtInInput = !route.inputs.isEmpty && route.inputs.allSatisfy { $0.portType == .builtInMic }
+            if builtInOutput && builtInInput {
+                do {
+                    try session.overrideOutputAudioPort(.speaker)
+                    ownsSpeakerOverride = true
+                } catch { /* The system-selected route stays available. */ }
+            }
         } catch {
             stop(reason: "Couldn’t open the audio output.")
             return
@@ -196,7 +221,7 @@ final class BoltHandsFreeVoice: ObservableObject {
 
     private func activateAudio() throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+        try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetooth, .allowBluetoothA2DP])
         try session.setActive(true)
         audioActive = true
     }
@@ -205,7 +230,10 @@ final class BoltHandsFreeVoice: ObservableObject {
         guard audioActive else { return }
         audioActive = false
         let session = AVAudioSession.sharedInstance()
-        try? session.overrideOutputAudioPort(.none)
+        if ownsSpeakerOverride {
+            ownsSpeakerOverride = false
+            try? session.overrideOutputAudioPort(.none)
+        }
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 

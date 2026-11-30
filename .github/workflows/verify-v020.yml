@@ -18,6 +18,8 @@ jobs:
           ./scripts/test-core.sh
           swiftc -swift-version 6 Sources/DeskURLTerminal.swift Sources/ToolCore.swift Sources/ToolManifest.swift Sources/UtilityCore.swift Sources/DeskCore.swift Tests/DeskURLTerminalChecks.swift -o "$RUNNER_TEMP/bolt-url-terminal"
           "$RUNNER_TEMP/bolt-url-terminal"
+          swiftc -swift-version 6 Sources/BoltModelConversation.swift Tests/BoltModelConversationTests.swift -o "$RUNNER_TEMP/bolt-model-context"
+          "$RUNNER_TEMP/bolt-model-context"
           swiftc -swift-version 6 Sources/LearningReport.swift Tests/LearningReportTests.swift -o /tmp/bolt-receipt-check
           /tmp/bolt-receipt-check
           swiftc -swift-version 6 Sources/BoltNetworkPolicy.swift Sources/WikiRevision.swift Sources/BoltNetwork.swift Sources/BoltPeerIdentity.swift Sources/BoltGitHubReleases.swift Tests/ConnectivityTests.swift -o /tmp/bolt-connectivity-check
