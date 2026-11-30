@@ -82,7 +82,7 @@ struct WindowsPeerScreen: View {
             if !status.isEmpty {Section("Status") {Text(status)}}
         }
         .navigationTitle("Windows PC")
-        .onAppear {pair = BoltPeerVault.read()}
+        .onAppear { pair = pairedComputer() }
         .onDisappear {work?.cancel()}
         .onChange(of:network.generation) {_,_ in
             work?.cancel()
@@ -119,6 +119,36 @@ struct WindowsPeerScreen: View {
         } catch {status = error.localizedDescription}
     }
 
+    private func pairedComputer() -> BoltPeerIdentity? {
+        #if DEBUG
+        if simulatorActivity != nil {
+            return try? BoltPeerIdentity(host: "example.demo.ts.net", key: String(repeating: "a", count: 64))
+        }
+        #endif
+        return BoltPeerVault.read()
+    }
+
+    #if DEBUG
+    private var simulatorActivity: String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "--bolt-peer-status-fixture"), index + 1 < args.count,
+              ["ready", "game_active", "activity_unavailable"].contains(args[index + 1]) else { return nil }
+        return args[index + 1]
+    }
+    #endif
+
+    private func checkData(_ peer: BoltPeerIdentity) async throws -> Data {
+        #if DEBUG
+        if let activity = simulatorActivity {
+            return try JSONSerialization.data(withJSONObject: [
+                "protocol": 1, "actions": ["open_calculator", "open_notepad"],
+                "launch_ready": activity == "ready", "activity": activity
+            ])
+        }
+        #endif
+        return try await network.peerJSON(peer)
+    }
+
     private func check(peer: BoltPeerIdentity) {
         guard work == nil, network.mode == .auto else {return}
         let generation = network.generation
@@ -127,7 +157,7 @@ struct WindowsPeerScreen: View {
         work = Task {
             defer {work = nil}
             do {
-                let data = try await network.peerJSON(peer)
+                let data = try await checkData(peer)
                 let reply = try BoltPeerStatus.decode(data)
                 try Task.checkCancellation()
                 guard generation == network.generation else {throw CancellationError()}
@@ -139,6 +169,9 @@ struct WindowsPeerScreen: View {
     }
 
     private func launch(_ action: BoltPeerAction,on peer: BoltPeerIdentity) {
+        #if DEBUG
+        guard simulatorActivity == nil else { return }
+        #endif
         guard work == nil, network.mode == .auto, info?.canLaunch == true else {return}
         let generation = network.generation
         status = "Sending your approved action…"
