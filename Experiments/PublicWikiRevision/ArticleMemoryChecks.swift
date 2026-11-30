@@ -53,6 +53,18 @@ struct ArticleMemoryChecks {
         precondition(legacy.instanceID == nil)
         try state.recordArticle(rev, for: legacy, at: now)
         precondition(state.articles.first?.revisionID == 123)
+        // Current app builds the refresh batch using only the GitHub due list.
+        let keys = ["alpha/test", "bravo/test", "charlie/test"].compactMap(PublicReleaseKey.init)
+        precondition(keys.count == 3)
+        for key in keys { try state.follow(key, now: now) }
+        try state.followArticle(4001, at: now)
+        try state.followArticle(4002, at: now)
+        let firstBatch = state.due(at: now, limit: 2).map(\.slug)
+        guard firstBatch == ["alpha/test", "wiki:4001"] else {
+            throw NSError(domain: "SourceRefreshBudget", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "A full GitHub queue excluded a due Wikipedia watch"
+            ])
+        }
         print("PASS explicit follow, both legacy formats, due windows, and discard stale success and failure")
     }
 }
