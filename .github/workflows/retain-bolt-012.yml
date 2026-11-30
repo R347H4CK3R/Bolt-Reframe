@@ -14,9 +14,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: R347H4CK3R/Bolt-Reframe
-      OUT: ${{ runner.temp }}/bolt-retention
     steps:
-      - name: Verify original package and split for private transfer
+      - name: Verify original package and stage exact IPA
         shell: bash
         run: |
           set -euo pipefail
@@ -31,16 +30,12 @@ jobs:
           test "$(stat -c %s Bolt-Bundled-unsigned.ipa)" = 2501995774
           echo 'b7edcd4680b69fc6be5a5b02c04577545150881d3e8ff833a19489687482145c  Bolt-Bundled-unsigned.ipa' > IPA-SHA256.txt
           sha256sum -c IPA-SHA256.txt
-          mkdir "$OUT"
-          split -b 450000000 -d -a 2 Bolt-Bundled-unsigned.ipa "$OUT/Bolt-0.1.2.ipa.part-"
-          cp IPA-SHA256.txt "$OUT/"
-          cd "$OUT"
-          sha256sum Bolt-0.1.2.ipa.part-* > PARTS-SHA256.txt
-          test "$(cat Bolt-0.1.2.ipa.part-* | sha256sum | cut -d' ' -f1)" = b7edcd4680b69fc6be5a5b02c04577545150881d3e8ff833a19489687482145c
+          mkdir -p "$RUNNER_TEMP/bolt-retention"
+          mv Bolt-Bundled-unsigned.ipa IPA-SHA256.txt "$RUNNER_TEMP/bolt-retention/"
       - uses: actions/upload-artifact@v4
         with:
-          name: Bolt-exact-0.1.2-retention-parts
-          path: ${{ env.OUT }}/
+          name: Bolt-exact-0.1.2-retained
+          path: ${{ runner.temp }}/bolt-retention/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
