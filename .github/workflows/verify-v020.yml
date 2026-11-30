@@ -1,0 +1,81 @@
+name: Verify Bolt 0.2 candidate
+on:
+  push:
+    branches: [verify/bolt-v020-candidate]
+permissions:
+  contents: read
+jobs:
+  ui:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify local tools, memory, Windows status and suggestions
+        run: |
+          python3 Tests/test_build_contract.py
+          python3 -m unittest discover -s candidate -v
+          ./scripts/test-core.sh
+          swiftc -swift-version 6 Sources/LearningReport.swift Tests/LearningReportTests.swift -o /tmp/bolt-receipt-check
+          /tmp/bolt-receipt-check
+          swiftc -swift-version 6 Sources/BoltNetworkPolicy.swift Sources/WikiRevision.swift Sources/BoltNetwork.swift Sources/BoltPeerIdentity.swift Sources/BoltGitHubReleases.swift Tests/ConnectivityTests.swift -o /tmp/bolt-connectivity-check
+          /tmp/bolt-connectivity-check
+          swiftc -swift-version 6 Sources/BoltPeerIdentity.swift Tests/PeerIdentityTests.swift -o /tmp/bolt-peer-identity-check
+          /tmp/bolt-peer-identity-check
+          swiftc -swift-version 6 Sources/BoltGitHubReleases.swift Tests/GitHubReleaseTests.swift -o /tmp/bolt-release-check
+          /tmp/bolt-release-check
+          python3 -m unittest discover -s WindowsPeer -v
+          swiftc -swift-version 6 Sources/BoltPeerAutoCheck.swift Tests/PeerAutoChecks.swift -o "$RUNNER_TEMP/bolt-peer-auto"
+          "$RUNNER_TEMP/bolt-peer-auto"
+          swiftc -swift-version 6 Sources/WikiRevision.swift Sources/BoltMemory.swift Tests/MemoryChecks.swift -o "$RUNNER_TEMP/memory"
+          "$RUNNER_TEMP/memory"
+          swiftc -swift-version 6 Sources/WikiRevision.swift Tests/WikiRevisionChecks.swift -o "$RUNNER_TEMP/wiki"
+          "$RUNNER_TEMP/wiki"
+          swiftc -swift-version 6 Sources/WikiRevision.swift Sources/BoltMemory.swift Tests/ArticleMemoryChecks.swift -o "$RUNNER_TEMP/article-memory"
+          "$RUNNER_TEMP/article-memory"
+          swiftc -swift-version 6 Sources/BoltSuggestions.swift Tests/SuggestionsChecks.swift -o "$RUNNER_TEMP/suggestions-check"
+          "$RUNNER_TEMP/suggestions-check"
+      - run: brew install xcodegen
+      - name: Test the combined build on iPhone 16 Plus simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/setup-simulator-framework.sh
+          xcodegen generate
+          mkdir -p build/peer-proof
+          xcrun simctl list devices available --json > build/peer-devices.json
+          udid="$(python3 - <<'PY'
+          import json
+          rows=json.load(open('build/peer-devices.json'))['devices']
+          print(next(d['udid'] for k, ds in rows.items() if '.iOS-' in k
+                     for d in ds if d.get('isAvailable') and d['name']=='iPhone 16 Plus'))
+          PY
+          )"
+          xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/peer-sim" \
+            -only-testing:BoltConnectedUITests/BoltConnectedUITests -only-testing:BoltConnectedUITests/BoltMemoryUITests -only-testing:BoltConnectedUITests/BoltArticleWatchUITests -only-testing:BoltConnectedUITests/BoltPeerStatusUITests -only-testing:BoltConnectedUITests/BoltSuggestionsUITests -only-testing:BoltConnectedUITests/BoltVoiceMemoryUITests -resultBundlePath "$PWD/build/peer-tests.xcresult" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test \
+            | tee build/peer-proof/ui.log
+      - name: Collect actual simulator captures
+        if: always()
+        run: |
+          mkdir -p build/peer-proof
+          git rev-parse HEAD > build/peer-proof/commit.txt
+          if test -d build/peer-tests.xcresult; then
+            xcrun xcresulttool export attachments --path build/peer-tests.xcresult --output-path build/peer-proof/screenshots
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Bolt-020-simulator
+          path: build/peer-proof/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Compile exact 0.2 source for ARM64 iPhone
+        run: bash scripts/build-ipa.sh --compile-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bolt-020-device-compile-evidence
+          path: build/native-compile.txt
+          if-no-files-found: error
+          retention-days: 7

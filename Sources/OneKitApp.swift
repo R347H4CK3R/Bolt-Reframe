@@ -58,6 +58,7 @@ private final class ChatState: ObservableObject {
     @Published var status = "Ready when you are."
     private var recent: [(String,String)] = []
     private var task: Task<Void,Never>?
+    private var voiceOwnsPrompt = false
     private let model = LocalModel()
 
     init() {
@@ -115,7 +116,7 @@ private final class ChatState: ObservableObject {
 
     func research(through network: BoltNetwork) {
         let question = input.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard hasModel, !busy, !importing, !question.isEmpty, question.count <= 350 else { return }
+        guard !busy, !importing, !question.isEmpty, question.count <= 350 else { return }
         if let query = BoltReleaseQuery.parse(question) {
             release(question:question,query:query,network:network)
             return
@@ -128,16 +129,20 @@ private final class ChatState: ObservableObject {
         task = Task {
             defer { busy = false; task = nil }
             do {
-                guard let active = try Storage.activeModel() else { throw OneKitError.message("Model not available.") }
                 var sources: [BoltReference] = []
                 if network.mode == .auto {
                     do { sources = try await BoltReferenceSearch.lookup(question,through:network) }
                     catch is CancellationError { throw CancellationError() }
-                    catch { status = "No live sources · answering on this iPhone" }
+                    catch { status = "No live sources" }
                 }
                 try Task.checkCancellation()
                 guard network.generation == requestGeneration else { throw CancellationError() }
                 if sources.isEmpty {
+                    guard let active = try Storage.activeModel() else {
+                        entries.append(Bubble(mine:false,text:"No live sources were available. Add a local model to answer without web sources."))
+                        status = "No verified source"
+                        return
+                    }
                     let reply = try await model.unsourcedResearch(question,file:active)
                     try Task.checkCancellation()
                     guard network.generation == requestGeneration else { throw CancellationError() }
@@ -180,23 +185,31 @@ private final class ChatState: ObservableObject {
         hasModel = active != nil
         modelName = active?.lastPathComponent == Storage.packedModelFileName ? "BoltCore · 35 tools" : "Local model"
     }
-    func prompt(_ replacement: String? = nil,memories:[String]=[]) {
+    func cancelVoiceTurn() { if voiceOwnsPrompt { cancel() } }
+
+    func prompt(_ replacement: String? = nil,memories:[String]=[],voiceFinished: (@MainActor (String?) -> Void)? = nil) {
         let text = (replacement ?? input).trimmingCharacters(in:.whitespacesAndNewlines)
-        guard hasModel, !busy, !importing, !text.isEmpty else { return }
-        guard text.count <= 850 else { status = "Keep this first version to 850 characters per request.";return }
-        input = ""
+        guard hasModel, !busy, !importing, !text.isEmpty else { voiceFinished?(nil); return }
+        guard text.count <= 850 else { status = "Keep this first version to 850 characters per request."; voiceFinished?(nil); return }
+        if voiceFinished == nil { input = "" }
         entries.append(Bubble(mine:true,text:text))
         busy = true
         status = "Working on your iPhone…"
         let context = recent
+        voiceOwnsPrompt = voiceFinished != nil
         task = Task {
-            defer { busy = false; task = nil }
+            var spokenReply: String?
+            defer {
+                busy = false; task = nil; voiceOwnsPrompt = false
+                voiceFinished?(spokenReply)
+            }
             do {
                 guard let active=try Storage.activeModel() else { throw OneKitError.message("Model not available.") }
                 let reply = try await model.answer(text,file:active,workspace:Storage.workspace(),prior:context,memories:memories)
                 try Task.checkCancellation()
                 entries.append(Bubble(mine:false,text:reply.text,trace:reply.trace))
                 recent = [(text,reply.text)]
+                spokenReply = reply.text
                 status = reply.embeddedToolCount.map { "Offline · \($0) bundled tools · \(reply.trace.count) used" }
                     ?? "Offline · \(reply.trace.count) tool calls"
             } catch is CancellationError { status = "Stopped." }
@@ -290,6 +303,11 @@ struct ChatScreen: View {
     @EnvironmentObject private var memory:BoltMemoryState
     @EnvironmentObject private var network: BoltNetwork
     @StateObject private var state = ChatState()
+    @StateObject private var voice = BoltHandsFreeVoice()
+    @Environment(\.scenePhase) private var voiceScene
+    @State private var voiceScreenVisible = false
+    @State private var showVoiceCorrection = false
+    @State private var correctionDraft = ""
     @State private var showPicker = false
     @State private var modelPicker = true
     @State private var showTools = false
@@ -317,6 +335,20 @@ struct ChatScreen: View {
                     }
                     .onChange(of:state.entries.count) { _,_ in proxy.scrollTo("latest",anchor:.bottom) }
                 }
+                HStack {
+                    Text(voice.status).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("bolt-voice-status")
+                    Spacer()
+                    Button("Save correction", systemImage: "bookmark") {
+                        voice.stop()
+                        state.cancelVoiceTurn()
+                        correctionDraft = ""
+                        showVoiceCorrection = true
+                    }
+                    .font(.caption)
+                    .accessibilityIdentifier("bolt-save-voice-correction")
+                }
+                .padding(.horizontal,18)
                 composer
             }
             .background {
@@ -344,7 +376,9 @@ struct ChatScreen: View {
                             .disabled(!state.hasModel || state.busy || state.importing)
                         Button("See tool list",systemImage:"wrench.and.screwdriver") { showTools=true }
                         Button("New chat",systemImage:"square.and.pencil",action:state.newChat)
-                    } label: { Image(systemName:"ellipsis.circle").accessibilityLabel("Tools and setup") }
+                    } label: { Image(systemName:"ellipsis.circle") }
+                    .accessibilityLabel("Tools and setup")
+                    .accessibilityIdentifier("bolt-setup-menu")
                 }
             }
         }
@@ -359,8 +393,47 @@ struct ChatScreen: View {
         .sheet(isPresented:$showTools) { toolsSheet }
         .sheet(isPresented:$showDesk) { DeskScreen() }
         .sheet(isPresented:$showRecipes) { RecipeScreen() }
-        .onAppear(perform:state.refresh)
-        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in state.memoryWarning() }
+        .sheet(isPresented:$showVoiceCorrection) {
+            NavigationStack {
+                Form {
+                    Section {
+                        TextField("What should Bolt remember?", text:$correctionDraft, axis:.vertical)
+                            .lineLimit(3...6)
+                            .accessibilityIdentifier("bolt-voice-correction-text")
+                    } footer: {
+                        Text("Only the text you save is remembered. It stays in Memory on this iPhone and can help with future calls.")
+                    }
+                    if let problem=memory.problem { Text(problem).foregroundStyle(.orange) }
+                }
+                .navigationTitle("Voice memory")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement:.cancellationAction) {
+                        Button("Cancel") { showVoiceCorrection = false }
+                    }
+                    ToolbarItem(placement:.confirmationAction) {
+                        Button("Save") {
+                            if memory.change({ try $0.remember(correctionDraft, now:Date()) }) {
+                                correctionDraft = ""
+                                showVoiceCorrection = false
+                            }
+                        }
+                        .disabled(correctionDraft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("bolt-confirm-voice-correction")
+                    }
+                }
+            }
+        }
+        .onAppear { voiceScreenVisible = true; state.refresh() }
+        .onDisappear { voiceScreenVisible = false; voice.stop(); state.cancelVoiceTurn() }
+        .onChange(of:voiceScene) { _, scene in
+            if scene == .background { voice.stop(); state.cancelVoiceTurn() }
+            else if scene == .inactive { voice.becameInactive() }
+        }
+        .onChange(of:voice.active) { _, enabled in if !enabled { state.cancelVoiceTurn() } }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            voice.stop(); state.cancelVoiceTurn(); state.memoryWarning()
+        }
     }
 
     private var banner: some View {
@@ -443,14 +516,38 @@ struct ChatScreen: View {
         .padding(.trailing,item.mine ? 0 : 24)
     }
 
+    private func toggleVoice() {
+        if voice.active { voice.stop(); state.cancelVoiceTurn(); return }
+        let state = self.state
+        let voice = self.voice
+        let memory = self.memory
+        Task { @MainActor in
+            guard voiceScreenVisible, voiceScene == .active else { return }
+            await voice.start { [weak voice, weak state, weak memory] text in
+                guard let voice, let state else { return }
+                // This calls only the on-device model, never the Auto/web send path.
+                state.prompt(text, memories: memory?.value?.relevant(to:text).map(\.text) ?? []) { [weak voice] reply in
+                    voice?.respond(reply)
+                }
+            }
+        }
+    }
+
     private var composer: some View {
         HStack(alignment:.bottom,spacing:10) {
+            Button(action:toggleVoice) {
+                Image(systemName:voice.active ? "mic.slash.fill" : "mic.fill")
+                    .frame(width:35,height:44)
+            }
+            .accessibilityLabel(voice.active ? "Stop voice conversation" : "Start offline voice conversation")
+            .accessibilityIdentifier("bolt-voice-toggle")
+            .disabled(!voice.active && (!state.hasModel || state.busy || state.importing))
             TextField("Ask Bolt",text:$state.input,axis:.vertical)
                 .accessibilityIdentifier("bolt-question")
                 .lineLimit(1...4)
                 .padding(12)
                 .background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
-                .disabled(!state.hasModel || state.importing)
+                .disabled(voice.active || state.importing)
             Button {
                 state.research(through:network)
             } label: {
@@ -459,16 +556,16 @@ struct ChatScreen: View {
             }
             .accessibilityLabel(network.mode == .auto ? "Research on Wikipedia" : "Answer without web sources")
             .accessibilityHint("In Auto, only the question is sent to Wikipedia.")
-            .disabled(state.busy || !state.hasModel || state.importing || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || state.input.count > 350)
+            .disabled(voice.active || state.busy || state.importing || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || state.input.count > 350)
             Button {
-                if state.busy { state.cancel() } else { state.send(through:network,memories:memory.value?.relevant(to:state.input).map(\.text) ?? []) }
+                if state.busy { if voice.active { voice.stop() }; state.cancel() } else { state.send(through:network,memories:memory.value?.relevant(to:state.input).map(\.text) ?? []) }
             } label: {
                 Image(systemName:state.busy ? "stop.fill" : "arrow.up")
                     .font(.title3.bold()).frame(width:44,height:44)
             }
             .buttonStyle(.borderedProminent)
             .accessibilityLabel(state.busy ? "Stop generating" : "Send message")
-            .disabled(!state.busy && (!state.hasModel || state.importing || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
+            .disabled(!state.busy && (voice.active || state.importing || (!state.hasModel && BoltReleaseQuery.parse(state.input) == nil) || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
         }
         .padding(.horizontal,18)
         .padding(.bottom,8)

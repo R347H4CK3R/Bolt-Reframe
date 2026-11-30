@@ -65,6 +65,8 @@ struct SuggestionScreen: View {
                             pendingRemoval = draft
                             confirmRemoval = true
                         }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("bolt-remove-draft")
                     }
                     .padding(.vertical, 4)
                 }
@@ -79,10 +81,10 @@ struct SuggestionScreen: View {
                 feedback = "Couldn’t open your drafts. Nothing was overwritten."
             }
         }
-        .alert("Delete this draft?", isPresented: $confirmRemoval) {
+        .alert("Delete this draft?", isPresented: $confirmRemoval, presenting: pendingRemoval) { draft in
             Button("Cancel", role: .cancel) { pendingRemoval = nil }
-            Button("Delete draft", role: .destructive) { remove() }
-        } message: {
+            Button("Confirm deletion", role: .destructive) { remove(draft.id) }
+        } message: { _ in
             Text("This only removes the local copy on this iPhone.")
         }
     }
@@ -97,11 +99,11 @@ struct SuggestionScreen: View {
         } catch { feedback = error.localizedDescription }
     }
 
-    private func remove() {
+    private func remove(_ id: UUID) {
         defer { pendingRemoval = nil }
-        guard var next = store, let draft = pendingRemoval else { return }
+        guard var next = store else { return }
         do {
-            try next.remove(draft.id)
+            try next.remove(id)
             store = next
             feedback = "Draft deleted."
         } catch { feedback = error.localizedDescription }

@@ -7,6 +7,7 @@ final class BoltConnectedUITests: XCTestCase {
         app.launch()
         let input = app.descendants(matching:.any)["bolt-question"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout:20))
+        XCTAssertTrue(ready(input), "Web questions must be editable without importing Qwen")
         input.tap()
         input.typeText("Water tower")
         let lookup = app.buttons["Research on Wikipedia"]
@@ -21,18 +22,24 @@ final class BoltConnectedUITests: XCTestCase {
     func testOfflineExplicitPublicQueryDoesNotPretend() {
         let app = XCUIApplication()
         app.launch()
-        app.buttons["Tools and setup"].tap()
-        app.buttons["Switch to Offline"].tap()
+        openSetup(app)
+        let offline = app.buttons["Switch to Offline"]
+        XCTAssertTrue(ready(offline))
+        offline.tap()
         let input = app.descendants(matching:.any)["bolt-question"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout:15))
         input.tap()
         input.typeText("latest GitHub release hashicorp/terraform")
-        app.buttons["Send message"].tap()
+        let send = app.buttons["Send message"]
+        XCTAssertTrue(ready(send), "Public release queries must work without Qwen")
+        send.tap()
         let noSource = app.staticTexts.containing(NSPredicate(format:"label CONTAINS[c] %@", "can’t verify the latest release without GitHub")).firstMatch
         XCTAssertTrue(noSource.waitForExistence(timeout:14))
         snapshot("Bolt-Explicit-Offline")
-        app.buttons["Tools and setup"].tap()
-        app.buttons["Switch to Auto"].tap()
+        openSetup(app)
+        let auto = app.buttons["Switch to Auto"]
+        XCTAssertTrue(ready(auto))
+        auto.tap()
         XCTAssertTrue(noSource.exists)
     }
 
@@ -46,6 +53,18 @@ final class BoltConnectedUITests: XCTestCase {
         XCTAssertTrue(app.secureTextFields["Private pairing key"].waitForExistence(timeout:10))
         XCTAssertTrue(app.textFields["desktop.example.ts.net"].exists)
         snapshot("Bolt-Windows-Pairing-Verified-Entry")
+    }
+
+    private func ready(_ item: XCUIElement, timeout: TimeInterval = 20) -> Bool {
+        let usable = NSPredicate(format: "exists == true AND hittable == true AND enabled == true")
+        let expectation = XCTNSPredicateExpectation(predicate: usable, object: item)
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    private func openSetup(_ app: XCUIApplication) {
+        let setup = app.buttons["bolt-setup-menu"]
+        XCTAssertTrue(ready(setup), "Wait for the actual Bolt toolbar to accept input")
+        setup.tap()
     }
 
     private func snapshot(_ name: String) {
