@@ -16,6 +16,7 @@ final class BoltDeskUITests: XCTestCase {
         XCTAssertTrue(paste.waitForExistence(timeout: 10))
         XCTAssertTrue(paste.isHittable)
         paste.tap()
+        XCTAssertTrue(app.staticTexts["Pasted into this note. No link was opened."].waitForExistence(timeout: 8), "Clipboard action must acknowledge a successful insert")
         let matchesNote = NSPredicate(format: "value == %@", "https://example.com/manual")
         let exact = XCTNSPredicateExpectation(predicate: matchesNote, object: note)
         XCTAssertEqual(XCTWaiter.wait(for: [exact], timeout: 12), .completed, "Paste must preserve the full URL")

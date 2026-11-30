@@ -47,16 +47,23 @@ struct DeskScreen: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .accessibilityLabel("Note contents")
-                    PasteButton(payloadType: String.self) { items in
-                        guard let text = items.first, !text.isEmpty else { return }
-                        let next = bodyText.isEmpty ? text : bodyText + "\n" + text
-                        guard next.utf8.count <= DeskCore.sizeLimit else {
+                    Button("Paste into note", systemImage: "doc.on.clipboard") {
+                        // This explicit tap is the only clipboard read. iOS may ask for
+                        // permission if the text came from a different app.
+                        guard let text = UIPasteboard.general.string, !text.isEmpty else {
+                            status = "No text was pasted. You can also paste in the note field."
+                            return
+                        }
+                        let separator = bodyText.isEmpty ? "" : "\n"
+                        guard bodyText.utf8.count + separator.utf8.count + text.utf8.count <= DeskCore.sizeLimit else {
                             status = "That text won’t fit. Notes are limited to 8,000 bytes."
                             return
                         }
-                        bodyText = next
+                        bodyText += separator + text
                         status = "Pasted into this note. No link was opened."
                     }
+                    .buttonStyle(.borderless)
+                    .accessibilityHint("Adds clipboard text without opening any links.")
                     .accessibilityIdentifier("bolt-note-paste")
                     Button("Save note",systemImage:"square.and.arrow.down") {
                         withDesk { try $0.saveFromUser(filename,bodyText);status="Note saved locally." }
