@@ -260,7 +260,7 @@ struct ChatScreen: View {
                     Text(event.output).font(.footnote.monospaced()).textSelection(.enabled)
                         .frame(maxWidth:.infinity,alignment:.leading)
                 } label: {
-                    Label(event.name,event.success ? "checkmark.circle" : "exclamationmark.circle")
+                    Label(event.name,systemImage:event.success ? "checkmark.circle" : "exclamationmark.circle")
                 }
                 .font(.caption).foregroundStyle(accent)
             }

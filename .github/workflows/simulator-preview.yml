@@ -1,0 +1,57 @@
+name: Bolt iPhone simulator preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and capture actual iOS simulator
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          ./scripts/setup-framework.sh
+          xcodegen generate
+          mkdir -p build/preview
+          xcrun simctl list devices available --json > build/devices.json
+          python3 - <<'PY' > build/preview/device.txt
+          import json
+          rows = json.load(open('build/devices.json'))['devices']
+          choices = {'iPhone 16 Plus': 0, 'iPhone 16': 1, 'iPhone 17': 2, 'iPhone 16 Pro': 3}
+          phones = [d for r, ds in rows.items() if '.iOS-' in r for d in ds if d.get('isAvailable') and d['name'].startswith('iPhone')]
+          if not phones:
+              raise SystemExit('No installed iPhone simulator runtime')
+          d = min(phones, key=lambda x: (choices.get(x['name'], 9), x['name'], x['udid']))
+          print(d['udid'])
+          print(d['name'])
+          PY
+          udid="$(head -n 1 build/preview/device.txt)"
+          xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Release -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/sim-derived" \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
+          xcrun simctl boot "$udid" || xcrun simctl list devices booted | grep -F "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          app="$PWD/build/sim-derived/Build/Products/Release-iphonesimulator/Bolt.app"
+          test -x "$app/Bolt"
+          xcrun simctl status_bar "$udid" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl install "$udid" "$app"
+          xcrun simctl launch "$udid" com.nickel.boltreframe | tee build/preview/launch.txt
+          sleep 3
+          xcrun simctl io "$udid" screenshot build/preview/Bolt-Assistant-Simulator.png
+          test -s build/preview/Bolt-Assistant-Simulator.png
+          {
+            git rev-parse HEAD
+            xcodebuild -version
+            sips -g pixelWidth -g pixelHeight build/preview/Bolt-Assistant-Simulator.png
+            shasum -a 256 build/preview/Bolt-Assistant-Simulator.png
+            echo "Actual iOS simulator presentation only. No embedded model or generated inference in this capture."
+          } > build/preview/verification.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bolt-actual-iOS-simulator
+          path: build/preview/
+          if-no-files-found: error
+          retention-days: 3
