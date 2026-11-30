@@ -21,9 +21,15 @@ xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Release -sdk ipho
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build
 app="$PWD/build/derived/Build/Products/Release-iphoneos/Bolt.app"
 test -f "$app/Bolt"
-test "$(lipo -archs "$app/Bolt")" = arm64
-test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = com.nickel.boltreframe
-test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 9
+check_value() {
+  local field="$1" actual="$2" expected="$3"
+  printf '%s: %s\n' "$field" "$actual"
+  [[ "$actual" == "$expected" ]] || { echo "Expected $expected for $field" >&2; return 1; }
+}
+check_value architecture "$(lipo -archs "$app/Bolt")" arm64
+check_value bundle "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" com.nickel.boltreframe
+check_value version "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" 0.1.8
+check_value build "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" 9
 test ! -f "$app/embedded.mobileprovision"
 test -f "$app/Frameworks/llama.framework/llama"
 test -f "$app/onekit-tools.json"

@@ -32,6 +32,8 @@ targets:
       path: build/generated/Bolt-Info.plist
       properties:
         CFBundleDisplayName: Bolt
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
         UILaunchScreen: {}
         UIBackgroundModes: [fetch]
