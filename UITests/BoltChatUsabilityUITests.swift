@@ -57,6 +57,27 @@ final class BoltChatUsabilityUITests: XCTestCase {
         add(files)
     }
 
+    func testStudioSeparatesDraftingFromStillImageTools() {
+        let app = XCUIApplication()
+        app.launchArguments.append("--bolt-ephemeral-chat")
+        app.launch()
+        let toolbox = app.tabBars.buttons["Toolbox"]
+        XCTAssertTrue(toolbox.waitForExistence(timeout: 15))
+        toolbox.tap()
+        let studio = app.buttons["bolt-open-studio"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 12))
+        studio.tap()
+        XCTAssertTrue(app.navigationBars["Studio"].waitForExistence(timeout: 10))
+        let modes = app.segmentedControls.firstMatch
+        for mode in ["Write", "Code", "Prompts"] {
+            XCTAssertTrue(modes.buttons[mode].exists)
+        }
+        let proof = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        proof.name = "Bolt-021-Studio-Modes"
+        proof.lifetime = .keepAlways
+        add(proof)
+    }
+
     func testImageStudioCreatesArtworkFromChat() {
         let app = XCUIApplication()
         app.launchArguments.append("--bolt-ephemeral-chat")
