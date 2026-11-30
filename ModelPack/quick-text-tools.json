@@ -1,0 +1,1 @@
+{"version":1,"entries":[{"title":"Format messy JSON","tool":"format_json"},{"title":"Remove duplicate lines","tool":"dedupe_lines"},{"title":"Find Markdown headings","tool":"markdown_headings"},{"title":"Number lines","tool":"line_numbers"},{"title":"Count words and characters","tool":"text_stats"}]}
