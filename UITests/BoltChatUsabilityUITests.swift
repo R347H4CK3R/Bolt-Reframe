@@ -62,15 +62,31 @@ final class BoltChatUsabilityUITests: XCTestCase {
         let studio = app.buttons["Open Image Studio"].firstMatch
         XCTAssertTrue(studio.waitForExistence(timeout: 10))
         studio.tap()
-        let generate = app.buttons["Generate"].firstMatch
-        if generate.waitForExistence(timeout: 8) && !app.buttons["Share PNG"].exists { generate.tap() }
-        XCTAssertTrue(app.buttons["Share PNG"].waitForExistence(timeout: 15))
+        let art = app.images["Orchid Space artwork"].firstMatch
+        XCTAssertTrue(art.waitForExistence(timeout: 14), "The exact chat prompt must reach the studio and render automatically")
+        XCTAssertTrue(app.buttons["Share PNG"].exists)
         XCTAssertTrue(app.buttons["Share SVG"].exists)
-        let art = app.images.matching(NSPredicate(format: "label CONTAINS[c] %@", "artwork")).firstMatch
-        XCTAssertTrue(art.exists)
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = "Bolt-021-Offline-Image-Studio"
         attachment.lifetime = .keepAlways
         add(attachment)
+        let addShot = app.buttons["Add to storyboard"]
+        for _ in 0..<3 where !(addShot.exists && addShot.isHittable) { app.swipeUp() }
+        XCTAssertTrue(addShot.isHittable)
+        addShot.tap()
+        let board = app.buttons["bolt-open-storyboard"]
+        if !board.isHittable { app.swipeUp() }
+        board.tap()
+        let summary = app.staticTexts["bolt-storyboard-summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 12))
+        XCTAssertTrue(summary.label.hasPrefix("1 of 6 shots"))
+        let play = app.buttons["Play preview"]
+        XCTAssertTrue(play.isEnabled)
+        play.tap()
+        XCTAssertTrue(app.images["Storyboard shot preview"].waitForExistence(timeout: 8))
+        let story = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        story.name = "Bolt-021-Image-Storyboard"
+        story.lifetime = .keepAlways
+        add(story)
     }
 }

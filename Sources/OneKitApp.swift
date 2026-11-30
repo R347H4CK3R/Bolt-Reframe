@@ -444,8 +444,12 @@ struct ChatScreen: View {
     @State private var voiceScreenVisible = false
     @FocusState private var composing: Bool
     @State private var showChatHistory = false
-    @State private var chatAction: BoltChatAction?
-    @State private var studioPrompt = ""
+    private struct ActionPresentation: Identifiable {
+        let id = UUID()
+        let action: BoltChatAction
+        let prompt: String
+    }
+    @State private var chatAction: ActionPresentation?
     @State private var historyLimit = 8
     @State private var pendingHistoryDelete: BoltChatHistory.Session?
     @State private var showDeleteChatConfirmation = false
@@ -566,10 +570,10 @@ struct ChatScreen: View {
         } message: {
             Text(exportIssue ?? "Choose a writable folder in Files and try again.")
         }
-        .sheet(item: $chatAction) { action in
-            switch action {
-            case .imageStudio: BoltImageStudioView(prompt: studioPrompt)
-            case .toolFinder: BoltToolFinder(fetchSuggestedPack: studioPrompt.lowercased().contains("quick text tools"))
+        .sheet(item: $chatAction) { request in
+            switch request.action {
+            case .imageStudio: BoltImageStudioView(prompt: request.prompt)
+            case .toolFinder: BoltToolFinder(fetchSuggestedPack: request.prompt.lowercased().contains("quick text tools"))
             }
         }
         .sheet(isPresented: $showChatHistory) { historySheet }
@@ -691,9 +695,8 @@ struct ChatScreen: View {
 
     private func quickAction(_ action: BoltChatAction, prompt: String = "") -> some View {
         Button(action.title, systemImage: action.icon) {
-            studioPrompt = prompt
             composing = false
-            chatAction = action
+            chatAction = ActionPresentation(action: action, prompt: prompt)
         }
         .buttonStyle(.bordered)
         .tint(action == .imageStudio ? .mint : .cyan)

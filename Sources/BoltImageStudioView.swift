@@ -240,6 +240,11 @@ struct BoltImageStudioView: View {
     @State private var shareSVG: URL?
     @State private var error: String?
     @State private var workspace = UUID()
+    @AppStorage("bolt.imageStudio.storyboard.v1") private var boardData = Data()
+    @State private var board = BoltStoryboard()
+    @State private var showStoryboard = false
+    @State private var renderedPrompt = ""
+    @State private var boardStatus = ""
     @Environment(\.dismiss) private var dismiss
 
     init(prompt: String = "") { _prompt = State(initialValue: String(prompt.prefix(240))) }
@@ -248,12 +253,32 @@ struct BoltImageStudioView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Image Studio").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    Text("Creates stylized artwork on this device. Words choose a theme and colors; this is not a diffusion model and won’t render arbitrary subjects.")
+                    VStack(alignment: .leading, spacing: 7) {
+                        Label("CREATE ON THIS IPHONE", systemImage: "sparkles")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.mint)
+                        Text("Image Studio").font(.largeTitle.weight(.heavy)).accessibilityAddTraits(.isHeader)
+                        Text("Describe a scene, create a still, then remix it or build a storyboard.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(18)
+                    .background(.linearGradient(colors: [Color.indigo.opacity(0.38), Color.cyan.opacity(0.11)],
+                                                startPoint: .topLeading, endPoint: .bottomTrailing),
+                                in: .rect(cornerRadius: 20))
+                    Text("Stylized presets, not a diffusion or video model.")
                         .font(.footnote).foregroundStyle(.secondary)
                     TextField("Try “purple galaxy” or “warm robot”", text: $prompt, axis: .vertical)
                         .textFieldStyle(.roundedBorder).lineLimit(2...4)
                         .accessibilityLabel("Artwork prompt")
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(["Purple galaxy", "Foggy horizon", "Warm robot", "Neon shapes"], id: \.self) { starter in
+                                Button(starter) { prompt = starter; render() }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
                     ViewThatFits(in: .horizontal) {
                         HStack { presetPicker; palettePicker }
                         VStack(alignment: .leading) { presetPicker; palettePicker }
@@ -262,7 +287,7 @@ struct BoltImageStudioView: View {
                         Button("Generate", systemImage: "sparkles", action: render)
                             .buttonStyle(.borderedProminent)
                         if preview != nil {
-                            Button("Variation", systemImage: "shuffle") {
+                            Button("Remix", systemImage: "shuffle") {
                                 variation = (variation + 1) % 10_000
                                 render()
                             }.buttonStyle(.bordered)
@@ -278,17 +303,36 @@ struct BoltImageStudioView: View {
                             if let sharePNG { ShareLink(item: sharePNG) { Label("Share PNG", systemImage: "square.and.arrow.up") } }
                             if let shareSVG { ShareLink(item: shareSVG) { Label("Share SVG", systemImage: "square.and.arrow.up") } }
                         }.buttonStyle(.bordered)
+                        Button("Add to storyboard", systemImage: "plus.rectangle.on.rectangle") {
+                            do {
+                                try board.add(prompt: renderedPrompt, preset: generated.preset.rawValue,
+                                              palette: generated.palette.rawValue, variation: generated.variation)
+                                boardStatus = "Added shot \(board.shots.count)."
+                            } catch {
+                                boardStatus = "The storyboard holds six shots. Remove one to add another."
+                            }
+                        }.buttonStyle(.bordered)
                     }
+                    Button("Storyboard (\(board.shots.count))", systemImage: "rectangle.split.3x1") {
+                        showStoryboard = true
+                    }.buttonStyle(.borderedProminent).tint(.indigo)
+                    .accessibilityIdentifier("bolt-open-storyboard")
+                    if !boardStatus.isEmpty { Text(boardStatus).font(.footnote).foregroundStyle(.secondary) }
                     if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
                 }.frame(maxWidth: 640).padding(16).frame(maxWidth: .infinity)
             }
             .navigationBarTitleDisplayMode(.inline)
             .task {
+                if let saved = try? JSONDecoder().decode(BoltStoryboard.self, from: boardData) { board = saved }
                 if preview == nil, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     render()
                 }
             }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sheet(isPresented: $showStoryboard) { BoltStoryboardView(board: $board) }
+            .onChange(of: board) { _, changed in
+                if let encoded = try? JSONEncoder().encode(changed) { boardData = encoded }
+            }
         }
     }
 
@@ -325,6 +369,7 @@ struct BoltImageStudioView: View {
     private func render() {
         let scene = BoltStudioScene.make(prompt: prompt, preset: preset, palette: palette, variation: variation)
         let image = scene.png()
+        renderedPrompt = String(prompt.prefix(240))
         generated = scene
         preview = image
         error = nil

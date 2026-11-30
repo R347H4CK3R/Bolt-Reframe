@@ -22,6 +22,8 @@ jobs:
           "$RUNNER_TEMP/bolt-chat-history"
           swiftc -swift-version 6 Sources/BoltChatAction.swift Tests/ChatActionChecks.swift -o "$RUNNER_TEMP/bolt-chat-actions"
           "$RUNNER_TEMP/bolt-chat-actions"
+          swiftc -swift-version 6 Sources/BoltStoryboard.swift Tests/StoryboardChecks.swift -o "$RUNNER_TEMP/bolt-storyboard"
+          "$RUNNER_TEMP/bolt-storyboard"
           swiftc -swift-version 6 Sources/CapabilityRouter.swift Tests/CapabilityRoutingChecks.swift -o "$RUNNER_TEMP/bolt-tool-routing"
           "$RUNNER_TEMP/bolt-tool-routing"
           swiftc -swift-version 6 Sources/DeskURLTerminal.swift Sources/ToolCore.swift Sources/ToolManifest.swift Sources/UtilityCore.swift Sources/DeskCore.swift Sources/DeskRecipe.swift Tests/DeskURLTerminalChecks.swift -o "$RUNNER_TEMP/bolt-url-terminal"
