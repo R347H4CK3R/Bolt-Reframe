@@ -132,10 +132,16 @@ struct BoltMemory: Sendable {
     func relevant(to text:String) -> [Note] {
         let terms=Self.terms(text)
         guard !terms.isEmpty else {return []}
-        return Array(notes.map {($0,Self.terms($0.text).intersection(terms).count)}
-            .filter {$0.1 > 0}
-            .sorted {$0.1 == $1.1 ? $0.0.saved > $1.0.saved : $0.1 > $1.1}
-            .prefix(2).map {$0.0})
+        var scored:[(note:Note,score:Int)] = []
+        for note in notes {
+            let score=Self.terms(note.text).intersection(terms).count
+            if score > 0 {scored.append((note,score))}
+        }
+        scored.sort {left,right in
+            if left.score != right.score {return left.score > right.score}
+            return left.note.saved > right.note.saved
+        }
+        return scored.prefix(2).map { pair in pair.note }
     }
 
     private static func terms(_ text:String) -> Set<String> {

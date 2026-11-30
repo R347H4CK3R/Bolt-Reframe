@@ -34,3 +34,38 @@ jobs:
           plist=build/derived/Build/Products/Release-iphoneos/Bolt.app/Info.plist
           test "$(/usr/libexec/PlistBuddy -c 'Print UIBackgroundModes:0' "$plist")" = fetch
           test "$(/usr/libexec/PlistBuddy -c 'Print BGTaskSchedulerPermittedIdentifiers:0' "$plist")" = com.nickel.boltreframe.memory-refresh
+      - name: Test the actual Memory tab and retain a preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/setup-simulator-framework.sh
+          xcodegen generate
+          mkdir -p build/memory-proof
+          xcrun simctl list devices available --json > build/memory-devices.json
+          udid="$(python3 - <<'PY'
+          import json
+          rows=json.load(open('build/memory-devices.json'))['devices']
+          print(next(d['udid'] for k, ds in rows.items() if '.iOS-' in k
+                     for d in ds if d.get('isAvailable') and d['name']=='iPhone 16 Plus'))
+          PY
+          )"
+          xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/memory-sim" \
+            -only-testing:BoltConnectedUITests/BoltMemoryUITests -resultBundlePath "$PWD/build/memory-tests.xcresult" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test \
+            | tee build/memory-proof/ui.log
+      - name: Collect actual simulator captures
+        if: always()
+        run: |
+          mkdir -p build/memory-proof
+          git rev-parse HEAD > build/memory-proof/commit.txt
+          if test -d build/memory-tests.xcresult; then
+            xcrun xcresulttool export attachments --path build/memory-tests.xcresult --output-path build/memory-proof/screenshots
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Bolt-memory-actual-simulator-test
+          path: build/memory-proof/
+          if-no-files-found: error
+          retention-days: 7

@@ -92,7 +92,7 @@ struct BoltMemoryScreen: View {
             List {
                 if let problem=memory.problem { Text(problem).foregroundStyle(.orange) }
                 Section {
-                    TextField("Something to remember",text:$draft,axis:.vertical).lineLimit(2...4)
+                    TextField("Something to remember",text:$draft,axis:.vertical).lineLimit(2...4).accessibilityIdentifier("bolt-memory-editor")
                     Button("Save private note",systemImage:"plus") {
                         if memory.change({try $0.remember(draft,now:Date())}) {draft=""}
                     }
