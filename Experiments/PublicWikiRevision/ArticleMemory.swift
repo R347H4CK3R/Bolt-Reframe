@@ -54,10 +54,17 @@ struct BoltMemory: Sendable {
         var changed:Date?
         var needsRetry:Bool = false
     }
+    struct ArticleCheck: Equatable, Sendable {
+        let pageID: Int64
+        let followedAt: Date
+        let instanceID: UUID?
+    }
     struct ArticleWatch: Identifiable, Codable, Sendable {
         var id: Int64 { pageID }
         let pageID: Int64
         let added: Date
+        var instanceID: UUID?
+        var check: ArticleCheck { ArticleCheck(pageID: pageID, followedAt: added, instanceID: instanceID) }
         var revisionID: Int64?
         var editedAt: Date?
         var checked: Date?
@@ -146,7 +153,7 @@ struct BoltMemory: Sendable {
         guard !articles.contains(where: { $0.pageID == pageID }) else { return }
         guard articles.count < 20 else { throw BoltMemoryError.full }
         var next = state
-        next.articles = articles + [ArticleWatch(pageID: pageID, added: now)]
+        next.articles = articles + [ArticleWatch(pageID: pageID, added: now, instanceID: UUID())]
         try save(next)
     }
 
@@ -167,8 +174,13 @@ struct BoltMemory: Sendable {
         return Array(due.prefix(max(0, min(limit, 8))).map(\.pageID))
     }
 
-    mutating func recordArticle(_ revision: WikiRevision, at now: Date) throws {
-        guard let index = articles.firstIndex(where: { $0.pageID == revision.pageID }) else { return }
+    func beginArticleCheck(_ pageID: Int64) -> ArticleCheck? {
+        articles.first(where: { $0.pageID == pageID })?.check
+    }
+
+    mutating func recordArticle(_ revision: WikiRevision, for check: ArticleCheck, at now: Date) throws {
+        guard revision.pageID == check.pageID else { throw BoltMemoryError.invalidEvidence }
+        guard let index = articles.firstIndex(where: { $0.check == check }) else { return }
         guard revision.revisionID > 0, revision.editedAt <= now.addingTimeInterval(300) else { throw BoltMemoryError.invalidEvidence }
         var values = articles
         var item = values[index]
@@ -183,8 +195,8 @@ struct BoltMemory: Sendable {
         try save(next)
     }
 
-    mutating func failedArticle(_ pageID: Int64, at now: Date) throws {
-        guard let index = articles.firstIndex(where: { $0.pageID == pageID }) else { return }
+    mutating func failedArticle(_ check: ArticleCheck, at now: Date) throws {
+        guard let index = articles.firstIndex(where: { $0.check == check }) else { return }
         var values = articles
         values[index].attempted = now
         values[index].needsRetry = true
