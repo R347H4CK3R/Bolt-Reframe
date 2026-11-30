@@ -4,6 +4,7 @@ import XCTest
 final class BoltMemoryUITests: XCTestCase {
     func testPrivateMemorySurvivesRelaunch() {
         let app = XCUIApplication()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         let tab=app.tabBars.buttons["Memory"]
         XCTAssertTrue(tab.waitForExistence(timeout:15))
@@ -18,6 +19,7 @@ final class BoltMemoryUITests: XCTestCase {
         save.tap()
         XCTAssertTrue(app.staticTexts[example].waitForExistence(timeout:10))
         app.terminate()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         let memoryTab=app.tabBars.buttons["Memory"]
         XCTAssertTrue(memoryTab.waitForExistence(timeout:10))
@@ -39,6 +41,7 @@ final class BoltMemoryUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(app.staticTexts[example].waitForNonExistence(timeout:10))
         app.terminate()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         let restoredMemoryTab=app.tabBars.buttons["Memory"]
         XCTAssertTrue(restoredMemoryTab.waitForExistence(timeout:10))

@@ -5,6 +5,7 @@ final class BoltArticleWatchUITests: XCTestCase {
     func testLiveRevisionAppearsInMemory() {
         let app = XCUIApplication()
         app.launchArguments = ["--bolt-article-live-fixture", "-bolt.connection.mode", "auto"]
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         let follow = app.buttons["bolt-wiki-follow-12"]
         if !follow.isHittable { app.swipeUp() }
@@ -21,6 +22,7 @@ final class BoltArticleWatchUITests: XCTestCase {
         let editDate = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Last edited:")).firstMatch
         XCTAssertTrue(editDate.waitForExistence(timeout: 25), "Expected a real last-edit date from Wikipedia")
         app.terminate()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
         tab.tap()
@@ -41,6 +43,7 @@ final class BoltArticleWatchUITests: XCTestCase {
     func testFollowOfflineThenRelaunchAndUnfollow() {
         let app = XCUIApplication()
         app.launchArguments = ["--bolt-article-offline-fixture", "-bolt.connection.mode", "offline"]
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         let follow = app.buttons["bolt-wiki-follow-3901"]
         if !follow.isHittable { app.swipeUp() }
@@ -50,6 +53,7 @@ final class BoltArticleWatchUITests: XCTestCase {
         XCTAssertFalse(follow.isEnabled)
 
         app.terminate()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         let tab = app.tabBars.buttons["Memory"]
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
@@ -75,6 +79,7 @@ final class BoltArticleWatchUITests: XCTestCase {
         remove.tap()
         XCTAssertTrue(article.waitForNonExistence(timeout: 10))
         app.terminate()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
         tab.tap()

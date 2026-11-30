@@ -1,7 +1,7 @@
-name: Verify Bolt 0.2 candidate
+name: Verify Bolt 0.2.1 candidate
 on:
   push:
-    branches: [verify/bolt-v020-candidate]
+    branches: [verify/bolt-v021-usability]
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,14 @@ jobs:
           python3 Tests/test_build_contract.py
           python3 -m unittest discover -s candidate -v
           ./scripts/test-core.sh
+          swiftc -swift-version 6 Sources/BoltChatExport.swift Tests/ChatExportChecks.swift -o "$RUNNER_TEMP/bolt-chat-export"
+          "$RUNNER_TEMP/bolt-chat-export"
+          swiftc -swift-version 6 Sources/BoltChatHistory.swift Tests/ChatHistoryChecks.swift -o "$RUNNER_TEMP/bolt-chat-history"
+          "$RUNNER_TEMP/bolt-chat-history"
+          swiftc -swift-version 6 Sources/BoltChatAction.swift Tests/ChatActionChecks.swift -o "$RUNNER_TEMP/bolt-chat-actions"
+          "$RUNNER_TEMP/bolt-chat-actions"
+          swiftc -swift-version 6 Sources/CapabilityRouter.swift Tests/CapabilityRoutingChecks.swift -o "$RUNNER_TEMP/bolt-tool-routing"
+          "$RUNNER_TEMP/bolt-tool-routing"
           swiftc -swift-version 6 Sources/DeskURLTerminal.swift Sources/ToolCore.swift Sources/ToolManifest.swift Sources/UtilityCore.swift Sources/DeskCore.swift Sources/DeskRecipe.swift Tests/DeskURLTerminalChecks.swift -o "$RUNNER_TEMP/bolt-url-terminal"
           "$RUNNER_TEMP/bolt-url-terminal"
           swiftc -swift-version 6 Sources/BoltModelConversation.swift Tests/BoltModelConversationTests.swift -o "$RUNNER_TEMP/bolt-model-context"
@@ -59,7 +67,7 @@ jobs:
           )"
           xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
             -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/peer-sim" \
-            -only-testing:BoltConnectedUITests/BoltConnectedUITests -only-testing:BoltConnectedUITests/BoltMemoryUITests -only-testing:BoltConnectedUITests/BoltArticleWatchUITests -only-testing:BoltConnectedUITests/BoltPeerStatusUITests -only-testing:BoltConnectedUITests/BoltSuggestionsUITests -only-testing:BoltConnectedUITests/BoltVoiceMemoryUITests -only-testing:BoltConnectedUITests/BoltDeskUITests -resultBundlePath "$PWD/build/peer-tests.xcresult" \
+            -only-testing:BoltConnectedUITests/BoltConnectedUITests -only-testing:BoltConnectedUITests/BoltMemoryUITests -only-testing:BoltConnectedUITests/BoltArticleWatchUITests -only-testing:BoltConnectedUITests/BoltPeerStatusUITests -only-testing:BoltConnectedUITests/BoltSuggestionsUITests -only-testing:BoltConnectedUITests/BoltVoiceMemoryUITests -only-testing:BoltConnectedUITests/BoltDeskUITests -only-testing:BoltConnectedUITests/BoltChatUsabilityUITests -resultBundlePath "$PWD/build/peer-tests.xcresult" \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test \
             | tee build/peer-proof/ui.log
       - name: Collect actual simulator captures
@@ -73,15 +81,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Bolt-020-simulator
+          name: Bolt-021-simulator
           path: build/peer-proof/
           if-no-files-found: error
           retention-days: 7
-      - name: Compile exact 0.2 source for ARM64 iPhone
+      - name: Compile exact 0.2.1 source for ARM64 iPhone
         run: bash scripts/build-ipa.sh --compile-only
       - uses: actions/upload-artifact@v4
         with:
-          name: Bolt-020-device-compile-evidence
+          name: Bolt-021-device-compile-evidence
           path: build/native-compile.txt
           if-no-files-found: error
           retention-days: 7

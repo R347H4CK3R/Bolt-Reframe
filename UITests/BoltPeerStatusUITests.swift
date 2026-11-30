@@ -11,7 +11,8 @@ final class BoltPeerStatusUITests: XCTestCase {
         for (wire, message, enabled) in scenarios {
             let app = XCUIApplication()
             app.launchArguments = ["--bolt-peer-status-fixture", wire, "-bolt.connection.mode", "auto"]
-            app.launch()
+            app.launchArguments.append("--bolt-ephemeral-chat")
+        app.launch()
             let tab = app.tabBars.buttons["Toolbox"]
             XCTAssertTrue(tab.waitForExistence(timeout: 15))
             tab.tap()

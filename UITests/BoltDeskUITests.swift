@@ -5,6 +5,7 @@ final class BoltDeskUITests: XCTestCase {
     func testDeskHomeRunsNoteURLsInItsTerminal() {
         let app = XCUIApplication()
         app.launchArguments.append("--bolt-desk-paste-fixture")
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         let tab = app.tabBars.buttons["Desk"]
         XCTAssertTrue(tab.waitForExistence(timeout: 15))

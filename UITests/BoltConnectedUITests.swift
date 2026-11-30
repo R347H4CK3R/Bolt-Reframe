@@ -4,6 +4,7 @@ import XCTest
 final class BoltConnectedUITests: XCTestCase {
     func testLiveReferenceAppearsWithoutWaitingForQwen() {
         let app = XCUIApplication()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         let input = app.descendants(matching:.any)["bolt-question"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout:20))
@@ -21,6 +22,7 @@ final class BoltConnectedUITests: XCTestCase {
 
     func testOfflineExplicitPublicQueryDoesNotPretend() {
         let app = XCUIApplication()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         let offline = app.buttons["bolt-connection-toggle"]
         XCTAssertTrue(ready(offline))
@@ -46,6 +48,7 @@ final class BoltConnectedUITests: XCTestCase {
 
     func testWindowsPairingEntryIsReachable() {
         let app = XCUIApplication()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         app.tabBars.buttons["Toolbox"].tap()
         let link = app.buttons["Windows PC"]

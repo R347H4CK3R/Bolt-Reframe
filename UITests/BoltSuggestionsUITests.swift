@@ -5,6 +5,7 @@ final class BoltSuggestionsUITests: XCTestCase {
     func testPrivateSuggestionDraftPersistsAndCanBeDeleted() {
         let app = XCUIApplication()
         let draft = "Show clearer offline help."
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         openSuggestions(app)
         let editor = app.descendants(matching: .any)["bolt-suggestion-text"].firstMatch
@@ -20,6 +21,7 @@ final class BoltSuggestionsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Share this draft"].exists)
 
         app.terminate()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         openSuggestions(app)
         if !saved.isHittable { app.swipeUp() }
@@ -42,6 +44,7 @@ final class BoltSuggestionsUITests: XCTestCase {
         XCTAssertTrue(saved.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["No saved suggestions yet."].waitForExistence(timeout: 10))
         app.terminate()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         openSuggestions(app)
         if !app.staticTexts["No saved suggestions yet."].isHittable { app.swipeUp() }

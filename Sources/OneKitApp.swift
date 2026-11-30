@@ -62,11 +62,13 @@ private struct Bubble: Identifiable {
     var trace: [ToolEvent] = []
     var sources: [BoltReference] = []
     var researchQuestion: String? = nil
+    var action: BoltChatAction? = nil
+    var actionPrompt = ""
 }
 
 @MainActor
 private final class ChatState: ObservableObject {
-    @Published var entries: [Bubble] = []
+    @Published var entries: [Bubble] = [] { didSet { archiveEntries() } }
     @Published var input = ""
     @Published var busy = false
     @Published var importing = false
@@ -78,7 +80,98 @@ private final class ChatState: ObservableObject {
     private var voiceOwnsPrompt = false
     private let model = LocalModel.shared
 
+    private var history: BoltChatHistory?
+    private var chatID = UUID()
+    private var historyDefaults = UserDefaults.standard
+    private var suppressHistoryWrite = false
+    private var ephemeralChat = false
+    @Published private(set) var savesHistory = true
+    @Published var historyIssue: String?
+    private static let archiveKey = "bolt.chat.activeArchive"
+    private static let saveKey = "bolt.chat.saveHistory"
+
+    private func setupHistory() {
+        #if DEBUG && targetEnvironment(simulator)
+        ephemeralChat = ProcessInfo.processInfo.arguments.contains("--bolt-ephemeral-chat")
+        #endif
+        guard !ephemeralChat else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if let value = ProcessInfo.processInfo.environment["BOLT_CHAT_TEST_NAMESPACE"], let id = UUID(uuidString: value),
+           let testDefaults = UserDefaults(suiteName: "com.nickel.boltreframe.chat.test.\(id.uuidString)") {
+            historyDefaults = testDefaults
+        }
+        #endif
+        let defaults = historyDefaults
+        savesHistory = defaults.object(forKey: Self.saveKey) as? Bool ?? true
+        do {
+            var folder = try Storage.home().appendingPathComponent("ChatHistory", isDirectory: true)
+            #if DEBUG && targetEnvironment(simulator)
+            if let value = ProcessInfo.processInfo.environment["BOLT_CHAT_TEST_NAMESPACE"], let id = UUID(uuidString: value) {
+                folder = folder.appendingPathComponent("UITest-\(id.uuidString)", isDirectory: true)
+            }
+            #endif
+            let disk = try BoltChatHistory(folder: folder)
+            history = disk
+            if savesHistory, let stored = defaults.string(forKey: Self.archiveKey),
+               let id = UUID(uuidString: stored), let chat = try disk.load(id) { restore(chat) }
+        } catch { historyIssue = "Saved chats could not be read. Nothing was removed." }
+    }
+
+    private func archiveEntries() {
+        guard !suppressHistoryWrite, savesHistory, let history, !entries.isEmpty else { return }
+        do {
+            let records: [BoltChatHistory.Entry] = entries.map { message in
+                .init(isUser: message.mine, text: message.text, sources: message.sources.map {
+                    .init(id: $0.id, title: $0.title, url: $0.url)
+                })
+            }
+            try history.save(.init(id: chatID, updated: Date(), entries: records))
+            historyDefaults.set(chatID.uuidString, forKey: Self.archiveKey)
+            historyIssue = nil
+        } catch { historyIssue = "Could not save this chat. Export it before closing Bolt." }
+    }
+
+    private func restore(_ session: BoltChatHistory.Session) {
+        suppressHistoryWrite = true
+        defer { suppressHistoryWrite = false }
+        chatID = session.id
+        entries = session.entries.map { message in
+            Bubble(mine: message.isUser, text: message.text, sources: message.sources.map {
+                BoltReference(id: $0.id, title: $0.title, excerpt: "", url: $0.url)
+            })
+        }
+        recent = []
+        if let answer = session.entries.last, let question = session.entries.dropLast().last,
+           !answer.isUser, question.isUser { recent = [(question.text, answer.text)] }
+        input = ""
+    }
+
+    func historyPage(limit: Int) -> [BoltChatHistory.Session] {
+        guard let history, let ids = try? history.ids() else { return [] }
+        return ids.prefix(max(1, limit)).compactMap { try? history.load($0) }
+    }
+    func openChat(_ session: BoltChatHistory.Session) {
+        guard !busy, !importing else { return }
+        archiveEntries()
+        restore(session)
+        if savesHistory && !ephemeralChat { historyDefaults.set(chatID.uuidString, forKey: Self.archiveKey) }
+        status = "Opened saved chat."
+    }
+    func setHistorySaving(_ enabled: Bool) {
+        savesHistory = enabled
+        if !ephemeralChat { historyDefaults.set(enabled, forKey: Self.saveKey) }
+        if enabled { archiveEntries() }
+    }
+    func deleteSavedChat(_ session: BoltChatHistory.Session) {
+        do {
+            try history?.delete(session.id)
+            if session.id == chatID { newChat(archive: false) }
+            historyIssue = nil
+        } catch { historyIssue = "Could not delete that chat." }
+    }
+
     init() {
+        setupHistory()
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         let fixture: (Int, String)? = arguments.contains("--bolt-article-offline-fixture")
@@ -93,6 +186,13 @@ private final class ChatState: ObservableObject {
 
     func send(through network: BoltNetwork, memories:[String]) {
         let question = input.trimmingCharacters(in:.whitespacesAndNewlines)
+        if !busy, !importing, let action = BoltChatAction.match(question) {
+            input = ""
+            entries.append(Bubble(mine: true, text: question))
+            entries.append(Bubble(mine: false, text: action.reply, action: action, actionPrompt: question))
+            status = "Found a tool on this iPhone."
+            return
+        }
         if let query = BoltReleaseQuery.parse(question) {
             release(question:question,query:query,network:network)
         } else {
@@ -213,6 +313,8 @@ private final class ChatState: ObservableObject {
         busy = true
         status = "Working on your iPhone…"
         let context = recent
+        let recall = savesHistory ? (history?.relevant(to: text, excluding: chatID) ?? []) : []
+        let recallContext = Array((memories + recall).prefix(2))
         voiceOwnsPrompt = voiceFinished != nil
         task = Task {
             var spokenReply: String?
@@ -222,13 +324,13 @@ private final class ChatState: ObservableObject {
             }
             do {
                 guard let active=try Storage.activeModel() else { throw OneKitError.message("Model not available.") }
-                let reply = try await model.answer(text,file:active,workspace:Storage.workspace(),prior:context,memories:memories)
+                let reply = try await model.answer(text,file:active,workspace:Storage.workspace(),prior:context,memories:recallContext)
                 try Task.checkCancellation()
                 entries.append(Bubble(mine:false,text:reply.text,trace:reply.trace))
                 recent = [(text,reply.text)]
                 spokenReply = reply.text
-                status = reply.embeddedToolCount.map { "Offline · \($0) bundled tools · \(reply.trace.count) used" }
-                    ?? "Offline · \(reply.trace.count) tool calls"
+                status = reply.embeddedToolCount.map { "On-device reply · \($0) bundled tools · \(reply.trace.count) used" }
+                    ?? "On-device reply · \(reply.trace.count) tool calls"
             } catch is CancellationError { status = "Stopped." }
             catch { status = error.localizedDescription }
         }
@@ -312,7 +414,13 @@ private final class ChatState: ObservableObject {
         do { try Storage.loadSample();status = "Sample added. Try searching for “east service inlet”." }
         catch { status = error.localizedDescription }
     }
-    func newChat() { guard !busy else { return }; entries=[];recent=[];status="New chat." }
+    func newChat(archive: Bool = true) {
+        guard !busy, !importing else { return }
+        if archive { archiveEntries() }
+        chatID = UUID()
+        if !ephemeralChat { historyDefaults.removeObject(forKey: Self.archiveKey) }
+        entries = []; recent = []; input = ""; status = "New chat."
+    }
 }
 
 struct ChatScreen: View {
@@ -327,6 +435,16 @@ struct ChatScreen: View {
     @Environment(\.scenePhase) private var voiceScene
     @State private var voiceScreenVisible = false
     @FocusState private var composing: Bool
+    @State private var showChatHistory = false
+    @State private var chatAction: BoltChatAction?
+    @State private var studioPrompt = ""
+    @State private var historyLimit = 8
+    @State private var pendingHistoryDelete: BoltChatHistory.Session?
+    @State private var showDeleteChatConfirmation = false
+    @State private var chatExport: BoltChatFile?
+    @State private var showChatExport = false
+    @State private var exportIssue: String?
+    @State private var showExportIssue = false
     @State private var showVoiceCorrection = false
     @State private var correctionDraft = ""
     @State private var showPicker = false
@@ -350,6 +468,7 @@ struct ChatScreen: View {
                                 message(item)
                             }
                             if state.busy { ProgressView("Generating on this iPhone").tint(accent) }
+                            if let issue = state.historyIssue { Label(issue, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.orange) }
                             Color.clear.frame(height:1).id("latest")
                         }
                         .padding(.horizontal,18)
@@ -380,6 +499,13 @@ struct ChatScreen: View {
             .navigationTitle("Bolt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { composing = false; historyLimit = 8; showChatHistory = true } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
+                    .accessibilityLabel("Chat history")
+                    .accessibilityIdentifier("bolt-chat-history")
+                }
                 ToolbarItem(placement:.topBarTrailing) {
                     Menu {
                         Button(network.mode == .auto ? "Switch to Offline" : "Switch to Auto",
@@ -396,7 +522,17 @@ struct ChatScreen: View {
                         Button("Test all 35 tools",systemImage:"list.bullet.clipboard") {state.checkModel(full:true)}
                             .disabled(!state.hasModel || state.busy || state.importing)
                         Button("See tool list",systemImage:"wrench.and.screwdriver") { showTools=true }
-                        Button("New chat",systemImage:"square.and.pencil",action:state.newChat)
+                        Button("Export chat", systemImage: "square.and.arrow.up") {
+                            let transcript = BoltChatExport.plainText(state.entries.map {
+                                .init(isUser: $0.mine, text: $0.text, sourceLinks: $0.sources.map { $0.url.absoluteString })
+                            })
+                            guard !transcript.isEmpty else { return }
+                            chatExport = BoltChatFile(text: transcript)
+                            showChatExport = true
+                        }
+                        .accessibilityIdentifier("bolt-export-chat")
+                        .disabled(state.entries.isEmpty || state.busy)
+                        Button("New chat",systemImage:"square.and.pencil") { state.newChat() }
                     } label: { Image(systemName:"ellipsis.circle") }
                     .accessibilityLabel("Tools and setup")
                     .accessibilityIdentifier("bolt-setup-menu")
@@ -411,6 +547,26 @@ struct ChatScreen: View {
             case .failure(let error): state.status=error.localizedDescription
             }
         }
+        .fileExporter(isPresented: $showChatExport, document: chatExport,
+                      contentType: .plainText, defaultFilename: "Bolt Chat") { result in
+            chatExport = nil
+            if case .failure(let error) = result {
+                exportIssue = error.localizedDescription
+                showExportIssue = true
+            }
+        }
+        .alert("Could not export chat", isPresented: $showExportIssue) {
+            Button("OK", role: .cancel) { exportIssue = nil }
+        } message: {
+            Text(exportIssue ?? "Choose a writable folder in Files and try again.")
+        }
+        .sheet(item: $chatAction) { action in
+            switch action {
+            case .imageStudio: BoltImageStudioView(prompt: studioPrompt)
+            case .toolFinder: BoltToolFinder()
+            }
+        }
+        .sheet(isPresented: $showChatHistory) { historySheet }
         .sheet(isPresented:$showTools) { toolsSheet }
         .sheet(isPresented:$showDesk) { DeskScreen(showsClose: true) }
         .sheet(isPresented:$showRecipes) { RecipeScreen() }
@@ -465,7 +621,9 @@ struct ChatScreen: View {
             VStack(alignment:.leading,spacing:4) {
                 Text(state.hasModel ? state.modelName : "Add your offline model")
                     .font(.headline)
-                Text("\(network.mode.title) · \(state.status)")
+                Text(network.mode == .auto ? "Auto: web on request" : "Offline: web off")
+                    .font(.caption.weight(.semibold)).foregroundStyle(accent)
+                Text(state.status)
                     .font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("bolt-status")
             }
@@ -502,6 +660,10 @@ struct ChatScreen: View {
             Button("Open Virtual Desk", systemImage: "terminal", action: openWorkspace)
                 .tint(accent).buttonStyle(.borderedProminent).controlSize(.large)
                 .accessibilityIdentifier("bolt-open-desk")
+            ViewThatFits(in: .horizontal) {
+                HStack { quickAction(.imageStudio); quickAction(.toolFinder) }
+                VStack(alignment: .leading) { quickAction(.imageStudio); quickAction(.toolFinder) }
+            }
             if state.hasModel {
                 Button("Start a voice conversation", systemImage: "waveform", action: toggleVoice)
                     .buttonStyle(.bordered).controlSize(.large)
@@ -521,9 +683,19 @@ struct ChatScreen: View {
         .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.white.opacity(0.10)) }
     }
 
+    private func quickAction(_ action: BoltChatAction, prompt: String = "") -> some View {
+        Button(action.title, systemImage: action.icon) {
+            studioPrompt = prompt
+            composing = false
+            chatAction = action
+        }
+        .buttonStyle(.bordered)
+        .tint(action == .imageStudio ? .mint : .cyan)
+    }
+
     private func message(_ item: Bubble) -> some View {
         VStack(alignment:item.mine ? .trailing : .leading,spacing:8) {
-            Text(item.mine ? "You" : "Bolt").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Label(item.mine ? "You" : "Bolt", systemImage: item.mine ? "person.circle" : "bolt.circle.fill").font(.caption.weight(.semibold)).foregroundStyle(item.mine ? Color.secondary : accent)
             Text(item.text).font(largeChatText ? .title3 : .body).textSelection(.enabled).frame(maxWidth:.infinity,alignment:item.mine ? .trailing : .leading)
             ForEach(Array(item.sources.enumerated()),id:\.element.id) { number, source in
                 Link(destination:source.url) {
@@ -541,6 +713,7 @@ struct ChatScreen: View {
                     .accessibilityIdentifier("bolt-wiki-follow-\(pageID)")
                 }
             }
+            if let action = item.action { quickAction(action, prompt: item.actionPrompt) }
             if item.researchQuestion != nil {
                 Button("Summarize sources locally",systemImage:"text.alignleft") { state.summarize(item) }
                     .font(.caption)
@@ -615,10 +788,64 @@ struct ChatScreen: View {
             }
             .buttonStyle(.borderedProminent)
             .accessibilityLabel(state.busy ? "Stop generating" : "Send message")
-            .disabled(!state.busy && (voice.active || state.importing || (!state.hasModel && BoltReleaseQuery.parse(state.input) == nil) || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
+            .disabled(!state.busy && (voice.active || state.importing || (!state.hasModel && BoltReleaseQuery.parse(state.input) == nil && BoltChatAction.match(state.input) == nil) || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
         }
         .padding(.horizontal,18)
         .padding(.bottom,8)
+    }
+
+    private var historySheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Toggle("Save chats on this iPhone", isOn: Binding(get: { state.savesHistory },
+                                                                    set: { state.setHistorySaving($0) }))
+                    Text("Saved chats stay until you delete them. Turn off saving to stop saving and recalling chat history; existing chats remain.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if let issue = state.historyIssue { Text(issue).font(.footnote).foregroundStyle(.orange) }
+                }
+                let saved = state.historyPage(limit: historyLimit)
+                Section("Recent chats") {
+                    if saved.isEmpty {
+                        ContentUnavailableView("No saved chats", systemImage: "bubble.left.and.bubble.right",
+                                               description: Text("Start a conversation with Bolt to see it here."))
+                    }
+                    ForEach(saved) { session in
+                        Button {
+                            state.openChat(session)
+                            showChatHistory = false
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(session.title).font(.headline).lineLimit(2)
+                                Text(session.updated.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .disabled(state.busy || state.importing)
+                        .swipeActions {
+                            Button("Delete", role: .destructive) {
+                                pendingHistoryDelete = session
+                                showDeleteChatConfirmation = true
+                            }
+                            .disabled(state.busy || state.importing)
+                        }
+                    }
+                    if saved.count == historyLimit {
+                        Button("Show older chats", systemImage: "clock.arrow.circlepath") { historyLimit += 8 }
+                    }
+                }
+            }
+            .navigationTitle("Chat history")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { showChatHistory = false }
+            } }
+            .confirmationDialog("Delete this saved chat?", isPresented: $showDeleteChatConfirmation,
+                                titleVisibility: .visible, presenting: pendingHistoryDelete) { session in
+                Button("Delete chat", role: .destructive) { state.deleteSavedChat(session); pendingHistoryDelete = nil }
+                Button("Cancel", role: .cancel) { pendingHistoryDelete = nil }
+            } message: { _ in Text("This removes the transcript stored by Bolt. Files you already exported are not affected.") }
+        }
     }
 
     private var toolsSheet: some View {
@@ -660,6 +887,8 @@ struct ChatScreen: View {
 
 
 private struct BoltToolbox: View {
+    @State private var showImageStudio = false
+    @State private var showToolFinder = false
     var body: some View {
         NavigationStack {
             List {
@@ -674,6 +903,14 @@ private struct BoltToolbox: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 7)
+                }
+                Section("Create and find") {
+                    Button { showImageStudio = true } label: {
+                        entry("Image Studio", "Make and export stylized artwork offline.", "photo.badge.plus", .mint)
+                    }
+                    Button { showToolFinder = true } label: {
+                        entry("Tool Finder", "Find local tools and open the right workflow.", "wrench.and.screwdriver", .cyan)
+                    }
                 }
                 Section("Make Bolt better") {
                     NavigationLink { SuggestionScreen() } label: {
@@ -698,6 +935,8 @@ private struct BoltToolbox: View {
                 }
             }
             .navigationTitle("Toolbox")
+            .sheet(isPresented: $showImageStudio) { BoltImageStudioView() }
+            .sheet(isPresented: $showToolFinder) { BoltToolFinder() }
         }
     }
 

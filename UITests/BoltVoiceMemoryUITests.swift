@@ -5,6 +5,7 @@ final class BoltVoiceMemoryUITests: XCTestCase {
     func testAnExplicitVoiceCorrectionSurvivesRelaunchInPrivateMemory() {
         let app = XCUIApplication()
         let correction = "For the fixture toolbox, say drawer two."
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         let mic = app.buttons["bolt-voice-toggle"]
         XCTAssertTrue(mic.waitForExistence(timeout: 15))
@@ -20,6 +21,7 @@ final class BoltVoiceMemoryUITests: XCTestCase {
         save.tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
         app.terminate()
+        app.launchArguments.append("--bolt-ephemeral-chat")
         app.launch()
         let memory = app.tabBars.buttons["Memory"]
         XCTAssertTrue(memory.waitForExistence(timeout: 15))
