@@ -328,6 +328,7 @@ struct ChatScreen: View {
     private var composer: some View {
         HStack(alignment:.bottom,spacing:10) {
             TextField("Ask Bolt",text:$state.input,axis:.vertical)
+                .accessibilityIdentifier("bolt-question")
                 .lineLimit(1...4)
                 .padding(12)
                 .background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:16))

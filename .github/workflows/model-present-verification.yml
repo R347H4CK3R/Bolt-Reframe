@@ -1,0 +1,73 @@
+name: Bolt model-present simulator acceptance
+on:
+  push:
+    branches: [verify/bolt-model-present]
+    paths: [UITests/**, .github/workflows/model-present-verification.yml]
+permissions:
+  contents: read
+jobs:
+  ui:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe'
+    runs-on: macos-15
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build actual simulator app and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          bash scripts/setup-simulator-framework.sh
+          xcodegen generate
+          mkdir -p build/proof
+          xcrun simctl list devices available --json > build/devices.json
+          python3 - <<'PY' > build/proof/device.txt
+          import json
+          rows = json.load(open('build/devices.json'))['devices']
+          devices = [d for r, ds in rows.items() if '.iOS-' in r for d in ds if d.get('isAvailable') and d['name']=='iPhone 16 Plus']
+          if not devices:
+              raise SystemExit('The exact iPhone 16 Plus simulator is not installed')
+          print(devices[0]['udid'])
+          print(devices[0]['name'])
+          PY
+          udid="$(head -n 1 build/proof/device.txt)"
+          xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/sim-derived" \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build-for-testing
+      - name: Stage the real exact Qwen weight in simulator app
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/prepare-bundled-model.sh
+          app="$PWD/build/sim-derived/Build/Products/Debug-iphonesimulator/Bolt.app"
+          test -x "$app/Bolt"
+          cp vendor/BundledModel.gguf "$app/BundledModel.gguf"
+          echo "430e67300a501e31fa0a1a7d458d271c119c20ff2f35e92428619b72d2b6f018  $app/BundledModel.gguf" | shasum -a 256 -c | tee build/proof/bundled-model.txt
+      - name: Exercise the actual globe, Offline, and Windows pairing screen
+        shell: bash
+        run: |
+          set -euo pipefail
+          udid="$(head -n 1 build/proof/device.txt)"
+          xcrun simctl boot "$udid" || xcrun simctl list devices booted | grep -F "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/sim-derived" \
+            -resultBundlePath "$PWD/build/connected-tests.xcresult" -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test-without-building \
+            | tee build/proof/connected-test.log
+      - name: Collect test evidence
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p build/proof
+          git rev-parse HEAD > build/proof/commit.txt
+          if test -d build/connected-tests.xcresult; then
+            xcrun xcresulttool export attachments --path build/connected-tests.xcresult --output-path build/proof/screenshots
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Bolt-connected-actual-simulator-test
+          path: build/proof/
+          if-no-files-found: error
+          retention-days: 7

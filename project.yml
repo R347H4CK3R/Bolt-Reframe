@@ -45,8 +45,21 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Native/OneKitBridge.h
         LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks
         TARGETED_DEVICE_FAMILY: "1"
+  BoltConnectedUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Bolt
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Bolt
+        PRODUCT_BUNDLE_IDENTIFIER: com.nickel.boltreframe.UITests
 schemes:
   Bolt:
     build:
       targets:
         Bolt: all
+    test:
+      targets: [BoltConnectedUITests]
