@@ -29,6 +29,18 @@ struct ArticleMemoryChecks {
         try state.unfollowArticle(3901)
         let empty = try BoltMemory.open(file)
         precondition(empty.articles.isEmpty)
+        // Model a suspended read that completes after the same page has been followed again.
+        let retryAt = now.addingTimeInterval(1200)
+        try state.followArticle(3901, at: retryAt)
+        try state.unfollowArticle(3901)
+        try state.followArticle(3901, at: retryAt.addingTimeInterval(1))
+        try state.recordArticle(rev, at: retryAt.addingTimeInterval(2))
+        let refollowed = try BoltMemory.open(file)
+        guard refollowed.articles.first?.revisionID == nil else {
+            throw NSError(domain: "StaleArticleWatch", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "A stale response wrote into a replacement watch"
+            ])
+        }
         print("PASS explicit follow, legacy migration, due windows, failure retention, and local delete")
     }
 }
