@@ -1,0 +1,29 @@
+name: Verify Windows peer status
+on:
+  push:
+    branches: [verify/bolt-peer-status]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test local Windows HTTP with simulated activity detector
+        run: python -m unittest discover -s WindowsPeer -p test_bolt_peer.py -v
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Swift status compatibility and conservative blocking
+        run: |
+          swiftc -swift-version 6 Sources/BoltPeerIdentity.swift Tests/PeerIdentityTests.swift -o "$RUNNER_TEMP/peer-status-check"
+          "$RUNNER_TEMP/peer-status-check"
+      - run: brew install xcodegen
+      - name: Compile exact iPhone candidate only
+        run: bash scripts/build-ipa.sh --compile-only

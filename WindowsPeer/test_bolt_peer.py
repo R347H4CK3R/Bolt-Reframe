@@ -67,6 +67,17 @@ class BridgeHTTPTests(unittest.TestCase):
             self.assertEqual(self.req("POST", "/v1/actions", payload={"action":"open_notepad"})[0], 409)
         self.assertEqual(self.host.started, [])
 
+    def test_reports_coarse_activity_status_without_exposing_process_data(self):
+        for detecting, expected in ((False, "ready"), (True, "game_active"), (None, "activity_unavailable")):
+            with self.subTest(expected=expected):
+                self.host.gaming = detecting
+                status, body = self.req("GET", "/v1/status")
+                self.assertEqual(status, 200)
+                self.assertEqual(body.get("activity"), expected)
+                self.assertEqual(body["launch_ready"], detecting is False)
+                self.assertEqual(set(body), {"protocol", "actions", "launch_ready", "activity"})
+        self.assertEqual(self.host.started, [])
+
     def test_cannot_run_command_or_alter_parameters(self):
         for payload in ({"action":"open_powershell"},
                         {"action":"open_notepad","args":["a.txt"]},

@@ -33,17 +33,6 @@ private enum BoltPeerVault {
     }
 }
 
-private struct PeerInfo: Decodable {
-    let protocolVersion: Int
-    let launchReady: Bool
-    let actions: [BoltPeerAction]
-    enum CodingKeys: String,CodingKey {
-        case protocolVersion = "protocol"
-        case launchReady = "launch_ready"
-        case actions
-    }
-}
-
 private struct PeerResult: Decodable {
     let executed: BoltPeerAction
 }
@@ -53,7 +42,7 @@ struct WindowsPeerScreen: View {
     @State private var pair: BoltPeerIdentity?
     @State private var host = ""
     @State private var key = ""
-    @State private var info: PeerInfo?
+    @State private var info: BoltPeerStatus?
     @State private var status = ""
     @State private var selected: BoltPeerAction?
     @State private var confirm = false
@@ -74,9 +63,8 @@ struct WindowsPeerScreen: View {
                     Section("PC actions") {
                         ForEach(info.actions) { action in
                             Button("Open "+action.title+" on Windows") {selected = action;confirm = true}
-                                .disabled(network.mode == .offline || !info.launchReady || work != nil)
+                                .disabled(network.mode == .offline || !info.canLaunch || work != nil)
                         }
-                        if !info.launchReady {Text("Close your game and refresh when you’re ready.")}
                     }
                 }
             } else {
@@ -140,20 +128,18 @@ struct WindowsPeerScreen: View {
             defer {work = nil}
             do {
                 let data = try await network.peerJSON(peer)
-                let reply = try JSONDecoder().decode(PeerInfo.self,from:data)
+                let reply = try BoltPeerStatus.decode(data)
                 try Task.checkCancellation()
                 guard generation == network.generation else {throw CancellationError()}
-                guard reply.protocolVersion == 1, reply.actions.count <= 2,
-                      Set(reply.actions).count == reply.actions.count else {throw BoltPeerError.badReply}
                 info = reply
-                status = reply.launchReady ? "Connected. Choose an action." : "Connected, but the PC is busy or unavailable."
+                status = reply.connectionSummary
             } catch is CancellationError { }
             catch {status = error.localizedDescription}
         }
     }
 
     private func launch(_ action: BoltPeerAction,on peer: BoltPeerIdentity) {
-        guard work == nil, network.mode == .auto, info?.launchReady == true else {return}
+        guard work == nil, network.mode == .auto, info?.canLaunch == true else {return}
         let generation = network.generation
         status = "Sending your approved action…"
         work = Task {

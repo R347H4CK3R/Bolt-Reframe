@@ -84,7 +84,10 @@ class _PeerRequest(BaseHTTPRequestHandler):
         if self.path != "/v1/status":
             self.send_json(404, {"error": "not_found"})
             return
-        self.send_json(200, {"protocol": 1, "actions": sorted(ACTIONS), "launch_ready": self.server.desktop.busy() is False})
+        busy = self.server.desktop.busy()
+        activity = "ready" if busy is False else "game_active" if busy is True else "activity_unavailable"
+        self.send_json(200, {"protocol": 1, "actions": sorted(ACTIONS), "launch_ready": busy is False,
+                             "activity": activity})
 
     def do_POST(self):
         if not self.verify():

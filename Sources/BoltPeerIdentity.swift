@@ -47,3 +47,37 @@ struct BoltPeerIdentity: Codable {
         return parts.url
     }
 }
+
+struct BoltPeerStatus: Decodable {
+    let protocolVersion: Int
+    let launchReady: Bool
+    let actions: [BoltPeerAction]
+    let activity: String?
+
+    enum CodingKeys: String, CodingKey {
+        case protocolVersion = "protocol"
+        case launchReady = "launch_ready"
+        case actions, activity
+    }
+
+    static func decode(_ data: Data) throws -> Self {
+        let reply = try JSONDecoder().decode(Self.self, from: data)
+        guard reply.protocolVersion == 1, reply.actions.count <= 2,
+              Set(reply.actions).count == reply.actions.count else { throw BoltPeerError.badReply }
+        return reply
+    }
+
+    var canLaunch: Bool { launchReady && (activity == nil || activity == "ready") }
+
+    var connectionSummary: String {
+        if canLaunch { return "Connected. Choose an action." }
+        switch activity {
+        case "game_active":
+            return "Connected. A game or launcher is active. Close it, then check again."
+        case "activity_unavailable":
+            return "Connected, but Windows could not check activity. Actions are blocked. Try checking again."
+        default:
+            return "Connected, but the PC isn’t ready for actions. Check Windows and try again."
+        }
+    }
+}
