@@ -1,13 +1,14 @@
 import SwiftUI
 
 struct SuggestionScreen: View {
-    @AppStorage("bolt.chat.largeText") private var largeChatText = false
+    @AppStorage("bolt.chat.largeText") private var largeChatText = BoltCandidateDefaults.largeChatText
     @State private var store: BoltSuggestionStore?
     @State private var kind = BoltSuggestionKind.feature
     @State private var text = ""
     @State private var feedback: String?
     @State private var pendingRemoval: BoltSuggestion?
     @State private var confirmRemoval = false
+    @State private var candidateText: BoltCandidateChatText = .standard
 
     var body: some View {
         List {
@@ -34,6 +35,21 @@ struct SuggestionScreen: View {
                 Text("Change now")
             } footer: {
                 Text("Applies immediately to chat messages. You can turn it off anytime.")
+            }
+
+            Section {
+                Picker("Default text in the next build", selection: $candidateText) {
+                    ForEach(BoltCandidateChatText.allCases) { option in
+                        Text(option.label).tag(option)
+                    }
+                }
+                ShareLink(item: candidateText.requestJSON) {
+                    Label("Share build request", systemImage: "shippingbox")
+                }
+            } header: {
+                Text("Request a test build")
+            } footer: {
+                Text("Sends only the selected default, not your drafts. Existing chat text preferences stay in place. This request does not publish an update.")
             }
 
             Section("Saved drafts") {

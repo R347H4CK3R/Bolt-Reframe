@@ -286,7 +286,7 @@ private final class ChatState: ObservableObject {
 }
 
 struct ChatScreen: View {
-    @AppStorage("bolt.chat.largeText") private var largeChatText = false
+    @AppStorage("bolt.chat.largeText") private var largeChatText = BoltCandidateDefaults.largeChatText
     @EnvironmentObject private var memory:BoltMemoryState
     @EnvironmentObject private var network: BoltNetwork
     @StateObject private var state = ChatState()
