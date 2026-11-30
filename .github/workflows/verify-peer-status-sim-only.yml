@@ -1,0 +1,54 @@
+name: Verify the Windows status screen only
+on:
+  push:
+    branches: [verify/bolt-peer-status-sim-only]
+permissions:
+  contents: read
+jobs:
+  ui:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe'
+    runs-on: macos-15
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 35133d40a62472ae108a8078fa3c15fcb755ed58
+      - name: Verify the exact candidate before testing
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 35133d40a62472ae108a8078fa3c15fcb755ed58
+      - run: brew install xcodegen
+      - name: Test read-only Windows status in the iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/setup-simulator-framework.sh
+          xcodegen generate
+          mkdir -p build/peer-proof
+          xcrun simctl list devices available --json > build/peer-devices.json
+          udid="$(python3 - <<'PY'
+          import json
+          rows=json.load(open('build/peer-devices.json'))['devices']
+          print(next(d['udid'] for k, ds in rows.items() if '.iOS-' in k
+                     for d in ds if d.get('isAvailable') and d['name']=='iPhone 16 Plus'))
+          PY
+          )"
+          xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/peer-sim" \
+            -only-testing:BoltConnectedUITests/BoltPeerStatusUITests -resultBundlePath "$PWD/build/peer-tests.xcresult" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test \
+            | tee build/peer-proof/ui.log
+      - name: Collect actual simulator captures
+        if: always()
+        run: |
+          mkdir -p build/peer-proof
+          git rev-parse HEAD > build/peer-proof/commit.txt
+          if test -d build/peer-tests.xcresult; then
+            xcrun xcresulttool export attachments --path build/peer-tests.xcresult --output-path build/peer-proof/screenshots
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Bolt-windows-status-simulator
+          path: build/peer-proof/
+          if-no-files-found: error
+          retention-days: 7
