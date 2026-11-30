@@ -1,0 +1,19 @@
+name: Verify Bolt PC status automation
+on:
+  push:
+    branches: [verify/bolt-pc-auto]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the PC status automation policy
+        run: |
+          swiftc -swift-version 6 Sources/BoltPeerAutoCheck.swift Tests/PeerAutoChecks.swift -o "$RUNNER_TEMP/pc-auto"
+          "$RUNNER_TEMP/pc-auto"
+      - run: brew install xcodegen
+      - name: Compile iPhone source only
+        run: bash scripts/build-ipa.sh --compile-only
