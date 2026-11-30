@@ -23,19 +23,40 @@ struct BoltToolFinder: View {
         handoffs: ["shortcuts": "https://apps.apple.com/us/app/shortcuts/id1462947752"]
     )
 
+    private var localMatches: [String] {
+        let q = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ToolManifest.expected.map(\.name).filter {
+            q.isEmpty || $0.replacingOccurrences(of: "_", with: " ").localizedCaseInsensitiveContains(q)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section("Use what’s already installed") {
-                    let matches = ToolManifest.expected.filter {
-                        filter.isEmpty || $0.name.replacingOccurrences(of: "_", with: " ").localizedCaseInsensitiveContains(filter)
-                    }
-                    if matches.isEmpty { Text("No built-in tool with that name.").foregroundStyle(.secondary) }
-                    ForEach(matches, id: \.name) { tool in
-                        if case .builtIn = Self.router.resolve(tool.name) {
-                            Button(tool.name.replacingOccurrences(of: "_", with: " "), systemImage: "bolt.circle") {
-                                selectedTool = tool.name
+                    if localMatches.isEmpty { Text("No exact built-in tool match.").foregroundStyle(.secondary) }
+                    ForEach(localMatches, id: \.self) { name in
+                        if case .builtIn = Self.router.resolve(name) {
+                            Button(name.replacingOccurrences(of: "_", with: " "), systemImage: "bolt.circle") {
+                                selectedTool = name
                             }
+                        }
+                    }
+                }
+                if localMatches.isEmpty {
+                    Section("Best catalog match") {
+                        switch BoltCatalogSearch.best(for: filter) {
+                        case .quickText:
+                            Label("Quick Text Tools", systemImage: "checkmark.seal")
+                            Text("Bolt’s reviewed catalog · Adds only presets for existing text tools. No new permissions.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        case .shortcuts:
+                            Label("Apple Shortcuts", systemImage: "arrow.up.right.square")
+                            Text("Separate App Store app. Bolt never installs it for you.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        case nil:
+                            Text("No reviewed match. Bolt won’t offer an unverified download.")
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -64,7 +85,7 @@ struct BoltToolFinder: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .searchable(text: $filter, prompt: "Find a built-in tool")
+            .searchable(text: $filter, prompt: "Search tools and reviewed plugins")
             .navigationTitle("Tool Finder")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .alert("Use this tool in chat", isPresented: Binding(get: { selectedTool != nil }, set: { if !$0 { selectedTool = nil } })) {
@@ -75,7 +96,7 @@ struct BoltToolFinder: View {
             .sheet(isPresented: $showRecipes) { RecipeScreen() }
             .onAppear {
                 loadPack()
-                if fetchSuggestedPack && pack == nil && network.mode == .auto { getPack() }
+                if fetchSuggestedPack && filter.isEmpty { filter = "quick text tools" }
             }
             .onChange(of: network.generation) { _, _ in stopPack() }
             .onDisappear { stopPack() }

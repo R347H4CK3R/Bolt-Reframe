@@ -30,6 +30,8 @@ jobs:
           "$RUNNER_TEMP/bolt-studio-draft"
           swiftc -swift-version 6 Sources/BoltPhotoPack.swift Tests/StudioPhotoPackChecks.swift -o "$RUNNER_TEMP/bolt-photo-pack"
           "$RUNNER_TEMP/bolt-photo-pack"
+          swiftc -swift-version 6 Sources/BoltCatalogSearch.swift Tests/CatalogSearchChecks.swift -o "$RUNNER_TEMP/bolt-catalog-search"
+          "$RUNNER_TEMP/bolt-catalog-search"
           swiftc -swift-version 6 Sources/CapabilityRouter.swift Tests/CapabilityRoutingChecks.swift -o "$RUNNER_TEMP/bolt-tool-routing"
           "$RUNNER_TEMP/bolt-tool-routing"
           swiftc -swift-version 6 Sources/DeskURLTerminal.swift Sources/ToolCore.swift Sources/ToolManifest.swift Sources/UtilityCore.swift Sources/DeskCore.swift Sources/DeskRecipe.swift Tests/DeskURLTerminalChecks.swift -o "$RUNNER_TEMP/bolt-url-terminal"
