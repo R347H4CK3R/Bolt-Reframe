@@ -20,6 +20,8 @@ jobs:
           "$RUNNER_TEMP/bolt-url-terminal"
           swiftc -swift-version 6 Sources/BoltModelConversation.swift Tests/BoltModelConversationTests.swift -o "$RUNNER_TEMP/bolt-model-context"
           "$RUNNER_TEMP/bolt-model-context"
+          swiftc -swift-version 6 Sources/BoltLaunchDestination.swift Tests/BoltLaunchChecks.swift -o "$RUNNER_TEMP/bolt-launch-check"
+          "$RUNNER_TEMP/bolt-launch-check"
           swiftc -swift-version 6 Sources/LearningReport.swift Tests/LearningReportTests.swift -o /tmp/bolt-receipt-check
           /tmp/bolt-receipt-check
           swiftc -swift-version 6 Sources/BoltNetworkPolicy.swift Sources/WikiRevision.swift Sources/BoltNetwork.swift Sources/BoltPeerIdentity.swift Sources/BoltGitHubReleases.swift Tests/ConnectivityTests.swift -o /tmp/bolt-connectivity-check

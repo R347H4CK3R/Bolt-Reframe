@@ -40,6 +40,13 @@ struct BoltApp: App {
                 }
             }
             .onChange(of:network.generation) { _,_ in memory.schedule(network.mode) }
+            .onOpenURL { url in
+                switch BoltLaunchDestination.parse(url) {
+                case .assistant: tab = .assistant
+                case .desk: tab = .desk
+                case nil: break
+                }
+            }
         }
         .backgroundTask(.appRefresh(BoltMemoryState.refreshID)) {
             await memory.refresh(through:network,limit:2)

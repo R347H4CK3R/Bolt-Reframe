@@ -38,6 +38,9 @@ targets:
         NSMicrophoneUsageDescription: Bolt listens only when you start a voice conversation in the foreground.
         NSSpeechRecognitionUsageDescription: Bolt turns your speech into text on this iPhone for offline voice conversations.
         UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: com.nickel.boltreframe.shortcuts
+            CFBundleURLSchemes: [boltreframe]
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [com.nickel.boltreframe.memory-refresh]
     dependencies:
