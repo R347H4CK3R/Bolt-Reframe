@@ -35,32 +35,55 @@ final class BoltMemoryState: ObservableObject {
         return false
     }
 
-    func refresh(through network:BoltNetwork,only:PublicReleaseKey?=nil,limit:Int=8) async {
-        guard network.mode == .auto, !checking, !Task.isCancelled else {return}
-        let keys=only.map {[$0]} ?? value?.due(at:Date(),limit:limit) ?? []
-        guard !keys.isEmpty else {return}
-        checking=true
-        defer {checking=false}
-        let generation=network.generation
-        for key in keys {
-            guard network.mode == .auto, network.generation == generation, !Task.isCancelled,
-                  value?.watches.contains(where:{$0.key==key}) == true,
-                  let query=BoltReleaseQuery.parse("latest GitHub release "+key.slug) else {continue}
-            do {
-                let result=try await network.latestPublicRelease(query)
-                try Task.checkCancellation()
-                guard network.generation==generation,network.mode == .auto else {return}
-                change {try $0.record(key,tag:result.tag,page:result.page,now:Date())}
-            } catch {
-                guard network.generation==generation,network.mode == .auto,!Task.isCancelled else {return}
-                change {try $0.failed(key,now:Date())}
+    func refresh(through network: BoltNetwork, only: PublicReleaseKey? = nil, limit: Int = 8) async {
+        let items = only.map { [BoltMemory.PublicRefreshItem.release($0)] }
+            ?? value?.publicRefreshBatch(at: Date(), limit: limit) ?? []
+        await refresh(through: network, items: items)
+    }
+
+    func refreshArticle(_ pageID: Int64, through network: BoltNetwork) async {
+        await refresh(through: network, items: [.article(pageID)])
+    }
+
+    private func refresh(through network: BoltNetwork, items: [BoltMemory.PublicRefreshItem]) async {
+        guard network.mode == .auto, !checking, !Task.isCancelled, !items.isEmpty else { return }
+        checking = true
+        defer { checking = false }
+        let generation = network.generation
+        func isCurrent() -> Bool {
+            network.mode == .auto && network.generation == generation && !Task.isCancelled
+        }
+        for item in items {
+            guard isCurrent() else { return }
+            switch item {
+            case .release(let key):
+                guard value?.watches.contains(where: { $0.key == key }) == true,
+                      let query = BoltReleaseQuery.parse("latest GitHub release " + key.slug) else { continue }
+                do {
+                    let result = try await network.latestPublicRelease(query)
+                    guard isCurrent() else { return }
+                    change { try $0.record(key, tag: result.tag, page: result.page, now: Date()) }
+                } catch {
+                    guard isCurrent() else { return }
+                    change { try $0.failed(key, now: Date()) }
+                }
+            case .article(let pageID):
+                guard let ticket = value?.beginArticleCheck(pageID) else { continue }
+                do {
+                    let result = try await network.latestArticleRevision(pageID)
+                    guard isCurrent(), value?.beginArticleCheck(pageID) == ticket else { continue }
+                    change { try $0.recordArticle(result, for: ticket, at: Date()) }
+                } catch {
+                    guard isCurrent(), value?.beginArticleCheck(pageID) == ticket else { continue }
+                    change { try $0.failedArticle(ticket, at: Date()) }
+                }
             }
         }
     }
 
     func schedule(_ mode:BoltConnectionMode) {
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier:Self.refreshID)
-        guard mode == .auto,value?.watches.isEmpty == false else {
+        guard mode == .auto, let value, !value.watches.isEmpty || !value.articles.isEmpty else {
             backgroundNote=nil
             return
         }
@@ -157,6 +180,26 @@ struct BoltMemoryScreen: View {
                   footer: {
                     Text(network.mode == .offline ? "Offline: no web checks." :
                          memory.backgroundNote ?? "Checks are due daily. iOS chooses when to run them in the background; Bolt catches up when you open it.")
+                }
+                if let articles = memory.value?.articles, !articles.isEmpty {
+                    Section("Followed Wikipedia articles") {
+                        ForEach(articles) { watch in
+                            VStack(alignment: .leading, spacing: 6) {
+                                let title = watch.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Article \(watch.pageID)"
+                                if let url = URL(string: "https://en.wikipedia.org/?curid=\(watch.pageID)") {
+                                    Link(title, destination: url).font(.headline).disabled(network.mode == .offline)
+                                }
+                                if let edited = watch.editedAt { Text("Last edited: " + edited.formatted()).font(.caption) }
+                                if watch.needsRetry { Text("Check unavailable. The last saved edit date is unchanged.").font(.caption) }
+                                Button("Check article now") { Task { await memory.refreshArticle(watch.pageID, through: network) } }
+                                    .disabled(network.mode == .offline || memory.checking)
+                                Button("Unfollow article", role: .destructive) {
+                                    memory.change { try $0.unfollowArticle(watch.pageID) }
+                                    memory.schedule(network.mode)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             .navigationTitle("Memory")

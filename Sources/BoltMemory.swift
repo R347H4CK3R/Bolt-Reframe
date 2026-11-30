@@ -54,14 +54,34 @@ struct BoltMemory: Sendable {
         var changed:Date?
         var needsRetry:Bool = false
     }
+    struct ArticleCheck: Equatable, Sendable {
+        let pageID: Int64
+        let followedAt: Date
+        let instanceID: UUID?
+    }
+    struct ArticleWatch: Identifiable, Codable, Sendable {
+        var id: Int64 { pageID }
+        let pageID: Int64
+        let added: Date
+        var instanceID: UUID?
+        var title: String?
+        var check: ArticleCheck { ArticleCheck(pageID: pageID, followedAt: added, instanceID: instanceID) }
+        var revisionID: Int64?
+        var editedAt: Date?
+        var checked: Date?
+        var attempted: Date?
+        var needsRetry = false
+    }
     private struct Snapshot: Codable, Sendable {
         var notes:[Note] = []
         var watches:[Watch] = []
+        var articles: [ArticleWatch]?
     }
     private let file:URL
     private var state:Snapshot
     var notes:[Note] {state.notes}
     var watches:[Watch] {state.watches}
+    var articles: [ArticleWatch] { state.articles ?? [] }
 
     static func open(_ file:URL) throws -> Self {
         let data:Data
@@ -126,6 +146,88 @@ struct BoltMemory: Sendable {
         var next=state
         next.watches[index].attempted=now
         next.watches[index].needsRetry=true
+        try save(next)
+    }
+
+    mutating func followArticle(_ pageID: Int64, title: String? = nil, at now: Date) throws {
+        _ = try WikiRevision.metadataURL(pageID: pageID)
+        guard !articles.contains(where: { $0.pageID == pageID }) else { return }
+        guard articles.count < 20 else { throw BoltMemoryError.full }
+        var next = state
+        let label = title.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)) }
+        next.articles = articles + [ArticleWatch(pageID: pageID, added: now, instanceID: UUID(), title: label)]
+        try save(next)
+    }
+
+    mutating func unfollowArticle(_ pageID: Int64) throws {
+        var next = state
+        next.articles = articles.filter { $0.pageID != pageID }
+        try save(next)
+    }
+
+    func dueArticles(at now: Date, limit: Int = 2) -> [Int64] {
+        let due = articles.filter { item in
+            item.attempted.map { now.timeIntervalSince($0) >= (item.needsRetry ? 3_600 : 86_400) } ?? true
+        }.sorted { a, b in
+            let l = a.attempted ?? .distantPast
+            let r = b.attempted ?? .distantPast
+            return l == r ? a.pageID < b.pageID : l < r
+        }
+        return Array(due.prefix(max(0, min(limit, 8))).map(\.pageID))
+    }
+
+    enum PublicRefreshItem: Equatable, Sendable {
+        case release(PublicReleaseKey)
+        case article(Int64)
+    }
+
+    func publicRefreshBatch(at now: Date, limit: Int) -> [PublicRefreshItem] {
+        let capacity = min(max(0, limit), 8)
+        guard capacity > 0 else { return [] }
+        let releases = due(at: now, limit: capacity)
+        let wiki = dueArticles(at: now, limit: capacity)
+        if capacity == 1, let release = releases.first, let article = wiki.first {
+            let releaseAttempt = watches.first { $0.key == release }?.attempted ?? .distantPast
+            let articleAttempt = articles.first { $0.pageID == article }?.attempted ?? .distantPast
+            return releaseAttempt <= articleAttempt ? [.release(release)] : [.article(article)]
+        }
+        var batch: [PublicRefreshItem] = []
+        for index in 0..<max(releases.count, wiki.count) {
+            if index < releases.count { batch.append(.release(releases[index])) }
+            if index < wiki.count { batch.append(.article(wiki[index])) }
+            if batch.count >= capacity { break }
+        }
+        return Array(batch.prefix(capacity))
+    }
+
+    func beginArticleCheck(_ pageID: Int64) -> ArticleCheck? {
+        articles.first(where: { $0.pageID == pageID })?.check
+    }
+
+    mutating func recordArticle(_ revision: WikiRevision, for check: ArticleCheck, at now: Date) throws {
+        guard revision.pageID == check.pageID else { throw BoltMemoryError.invalidEvidence }
+        guard let index = articles.firstIndex(where: { $0.check == check }) else { return }
+        guard revision.revisionID > 0, revision.editedAt <= now.addingTimeInterval(300) else { throw BoltMemoryError.invalidEvidence }
+        var values = articles
+        var item = values[index]
+        item.revisionID = revision.revisionID
+        item.editedAt = revision.editedAt
+        item.checked = now
+        item.attempted = now
+        item.needsRetry = false
+        values[index] = item
+        var next = state
+        next.articles = values
+        try save(next)
+    }
+
+    mutating func failedArticle(_ check: ArticleCheck, at now: Date) throws {
+        guard let index = articles.firstIndex(where: { $0.check == check }) else { return }
+        var values = articles
+        values[index].attempted = now
+        values[index].needsRetry = true
+        var next = state
+        next.articles = values
         try save(next)
     }
 

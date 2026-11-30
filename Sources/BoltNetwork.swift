@@ -45,6 +45,14 @@ final class BoltNetwork: ObservableObject {
         return try query.decode(await json(request,maxBytes:262_144))
     }
 
+    func latestArticleRevision(_ pageID: Int64) async throws -> WikiRevision {
+        let url = try WikiRevision.metadataURL(pageID: pageID)
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("BoltReframe (https://github.com/R347H4CK3R/Bolt-Reframe)", forHTTPHeaderField: "User-Agent")
+        return try WikiRevision.decode(pageID: pageID, body: await json(request, maxBytes: 32_768))
+    }
+
     func peerJSON(_ pair: BoltPeerIdentity, action: BoltPeerAction? = nil) async throws -> Data {
         guard mode == .auto else { throw BoltConnectionError.offline }
         let verified = try BoltPeerIdentity(host:pair.host,key:pair.key)
@@ -96,6 +104,11 @@ struct BoltReference: Identifiable, Sendable {
     let title: String
     let excerpt: String
     let url: URL
+
+    var articlePageID: Int64? {
+        guard id > 0, url.absoluteString == "https://en.wikipedia.org/?curid=\(id)" else { return nil }
+        return Int64(id)
+    }
 }
 
 enum BoltReferenceSearch {

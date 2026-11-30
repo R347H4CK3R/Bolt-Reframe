@@ -1,7 +1,7 @@
 name: Verify Bolt memory
 on:
   push:
-    branches: [verify/bolt-memory-v018]
+    branches: [verify/bolt-memory-v018, verify/bolt-wiki-native]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,8 +22,12 @@ jobs:
             exit 1
           fi
           grep -F "cannot find 'BoltMemory' in scope" "$tmp/red"
-          swiftc -swift-version 6 Sources/BoltMemory.swift Tests/MemoryChecks.swift -o "$tmp/memory"
+          swiftc -swift-version 6 Sources/WikiRevision.swift Sources/BoltMemory.swift Tests/MemoryChecks.swift -o "$tmp/memory"
           "$tmp/memory"
+          swiftc -swift-version 6 Sources/WikiRevision.swift Tests/WikiRevisionChecks.swift -o "$tmp/wiki"
+          "$tmp/wiki"
+          swiftc -swift-version 6 Sources/WikiRevision.swift Sources/BoltMemory.swift Tests/ArticleMemoryChecks.swift -o "$tmp/article-memory"
+          "$tmp/article-memory"
           python3 -m unittest discover -s Tests -p 'test_build_contract.py'
       - run: brew install xcodegen
       - name: Compile the iPhone app and validate background declaration

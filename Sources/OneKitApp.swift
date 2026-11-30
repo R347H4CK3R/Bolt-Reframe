@@ -396,6 +396,16 @@ struct ChatScreen: View {
                     Label("[\(number + 1)] " + source.title,systemImage:"arrow.up.right.square")
                 }
                 .font(.caption).foregroundStyle(accent).disabled(network.mode == .offline)
+                if let pageID = source.articlePageID {
+                    let following = memory.value?.beginArticleCheck(pageID) != nil
+                    Button(following ? "Following article" : "Follow article", systemImage: following ? "checkmark" : "bookmark") {
+                        guard memory.change({ try $0.followArticle(pageID, title: source.title, at: Date()) }) else { return }
+                        memory.schedule(network.mode)
+                        Task { await memory.refreshArticle(pageID, through: network) }
+                    }
+                    .font(.caption).disabled(following)
+                    .accessibilityIdentifier("bolt-wiki-follow-\(pageID)")
+                }
             }
             if item.researchQuestion != nil {
                 Button("Summarize sources locally",systemImage:"text.alignleft") { state.summarize(item) }

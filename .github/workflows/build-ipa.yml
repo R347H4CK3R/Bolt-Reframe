@@ -27,7 +27,7 @@ jobs:
           ./scripts/test-core.sh
           swiftc -swift-version 6 Sources/LearningReport.swift Tests/LearningReportTests.swift -o /tmp/bolt-receipt-check
           /tmp/bolt-receipt-check
-          swiftc -swift-version 6 Sources/BoltNetworkPolicy.swift Sources/BoltNetwork.swift Sources/BoltPeerIdentity.swift Sources/BoltGitHubReleases.swift Tests/ConnectivityTests.swift -o /tmp/bolt-connectivity-check
+          swiftc -swift-version 6 Sources/BoltNetworkPolicy.swift Sources/WikiRevision.swift Sources/BoltNetwork.swift Sources/BoltPeerIdentity.swift Sources/BoltGitHubReleases.swift Tests/ConnectivityTests.swift -o /tmp/bolt-connectivity-check
           /tmp/bolt-connectivity-check
           swiftc -swift-version 6 Sources/BoltPeerIdentity.swift Tests/PeerIdentityTests.swift -o /tmp/bolt-peer-identity-check
           /tmp/bolt-peer-identity-check
