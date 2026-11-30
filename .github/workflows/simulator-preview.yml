@@ -13,7 +13,7 @@ jobs:
         run: |
           set -euo pipefail
           brew install xcodegen
-          ./scripts/setup-framework.sh
+          bash scripts/setup-simulator-framework.sh
           xcodegen generate
           mkdir -p build/preview
           xcrun simctl list devices available --json > build/devices.json
