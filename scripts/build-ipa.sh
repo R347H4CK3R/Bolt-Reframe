@@ -28,8 +28,8 @@ check_value() {
 }
 check_value architecture "$(lipo -archs "$app/Bolt")" arm64
 check_value bundle "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" com.nickel.boltreframe
-check_value version "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" 0.2.1
-check_value build "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" 13
+check_value version "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" 2.0.0
+check_value build "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" 14
 test ! -f "$app/embedded.mobileprovision"
 test -f "$app/Frameworks/llama.framework/llama"
 test -f "$app/onekit-tools.json"

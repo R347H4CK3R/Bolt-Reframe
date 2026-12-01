@@ -16,7 +16,7 @@ The Windows setup writes `status_latest.json` only after a bounded candidate run
 
 If a candidate improves a held-out check, that is evidence for that case only. A candidate becomes a phone model only through a separate reviewed GGUF export and import. A report is not signed attestation, internet credentials, or a model artifact.
 
-## Build Bolt 0.1.7 (8)
+## Build the Bolt 2.0 candidate
 Use a Mac with full Xcode selected, the iOS SDK, and XcodeGen. The laptop trainer and any new trained checkpoint are not required.
 
 ```sh

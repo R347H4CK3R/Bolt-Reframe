@@ -3,6 +3,13 @@ import BackgroundTasks
 import UniformTypeIdentifiers
 import UIKit
 
+private enum BoltAppearance {
+    static let aqua = Color(red: 0.40, green: 0.91, blue: 0.84)
+    static let amber = Color(red: 1.0, green: 0.78, blue: 0.47)
+    static let ink = Color(red: 0.035, green: 0.065, blue: 0.09)
+    static let deepTeal = Color(red: 0.045, green: 0.19, blue: 0.19)
+}
+
 @main
 struct BoltApp: App {
     @StateObject private var network = BoltNetwork()
@@ -26,7 +33,7 @@ struct BoltApp: App {
                 BoltToolbox()
                     .tabItem { Label("Toolbox", systemImage: "square.grid.2x2.fill") }.tag(BoltTab.toolbox)
             }
-            .tint(Color(red:0.49,green:0.72,blue:1))
+            .tint(BoltAppearance.aqua)
             .preferredColorScheme(.dark)
             .environmentObject(network)
             .environmentObject(memory)
@@ -461,7 +468,7 @@ struct ChatScreen: View {
     @State private var showTools = false
     @State private var showDesk = false
     @State private var showRecipes = false
-    private let accent = Color(red:0.49,green:0.72,blue:1)
+    private let accent = BoltAppearance.aqua
 
     var body: some View {
         NavigationStack {
@@ -504,7 +511,7 @@ struct ChatScreen: View {
                 composer
             }
             .background {
-                LinearGradient(colors:[Color(red:0.10,green:0.17,blue:0.32),Color(red:0.04,green:0.07,blue:0.14)],
+                LinearGradient(colors:[BoltAppearance.deepTeal, BoltAppearance.ink],
                                startPoint:.topTrailing,endPoint:.bottomLeading)
                     .ignoresSafeArea()
             }
@@ -621,8 +628,10 @@ struct ChatScreen: View {
             VStack(alignment:.leading,spacing:4) {
                 Text(state.hasModel ? state.modelName : "Add your offline model")
                     .font(.headline)
-                Text(network.mode == .auto ? "Auto: web on request" : "Offline: web off")
-                    .font(.caption.weight(.semibold)).foregroundStyle(accent)
+                Label(network.mode == .auto ? "Auto: web on request" : "Offline: web off",
+                      systemImage: network.mode == .auto ? "globe" : "wifi.slash")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(network.mode == .auto ? accent : BoltAppearance.amber)
                 Text(state.status)
                     .font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("bolt-status")
@@ -632,6 +641,12 @@ struct ChatScreen: View {
         }
         .padding(15)
         .background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:18))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18)
+                .strokeBorder(accent.opacity(0.17), lineWidth: 1)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
         .padding(.horizontal,18)
         .accessibilityElement(children:.combine)
         .accessibilityIdentifier("bolt-status-card")
@@ -648,7 +663,7 @@ struct ChatScreen: View {
 
     private var intro: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Your private workspace", systemImage: "bolt.circle.fill")
+            Label("BOLT WORKSPACE", systemImage: "bolt.circle.fill")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
             Text("What are we working on?")
                 .font(.system(.largeTitle, design: .rounded, weight: .bold))
@@ -909,8 +924,8 @@ private struct BoltToolbox: View {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Bolt Toolbox", systemImage: "bolt.fill")
-                            .font(.title2.bold())
-                            .foregroundStyle(.primary)
+                            .font(.system(.title2, design: .rounded, weight: .bold))
+                            .foregroundStyle(BoltAppearance.aqua)
                             .accessibilityAddTraits(.isHeader)
                         Text("Send Bolt an idea, open a workspace, or check your Windows PC.")
                             .font(.subheadline)

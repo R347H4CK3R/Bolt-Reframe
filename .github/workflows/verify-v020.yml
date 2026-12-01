@@ -1,4 +1,4 @@
-name: Verify Bolt 0.2.1 candidate
+name: Verify Bolt 2.0 candidate
 on:
   push:
     branches: [verify/bolt-v021-usability]
@@ -95,7 +95,7 @@ jobs:
           path: build/peer-proof/
           if-no-files-found: error
           retention-days: 7
-      - name: Compile exact 0.2.1 source for ARM64 iPhone
+      - name: Compile exact 2.0 source for ARM64 iPhone
         run: bash scripts/build-ipa.sh --compile-only
       - uses: actions/upload-artifact@v4
         with:

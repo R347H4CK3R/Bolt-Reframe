@@ -28,10 +28,6 @@ class BuildContract(unittest.TestCase):
         verifier = (ROOT / 'scripts/verify-bundled-model.py').read_text()
         self.assertIn('a.ipa.stat().st_size >= 3_000_000_000',verifier)
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 def test_native_release_version_contract():
     import re
     from pathlib import Path
@@ -46,3 +42,6 @@ def test_native_release_version_contract():
         assert actual == version, (key, version, actual)
 
 test_native_release_version_contract()
+
+if __name__ == '__main__':
+    unittest.main()
