@@ -172,6 +172,8 @@ struct WindowsPeerScreen: View {
         if let activity = simulatorActivity {
             return try JSONSerialization.data(withJSONObject: [
                 "protocol": 1, "actions": ["open_calculator", "open_notepad"],
+                "extra_actions": [["id": "paint", "title": "Paint"],
+                                  ["id": "local_demo", "title": "Sample PC App"]],
                 "launch_ready": activity == "ready", "activity": activity
             ])
         }

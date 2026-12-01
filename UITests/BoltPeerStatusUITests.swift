@@ -27,6 +27,21 @@ final class BoltPeerStatusUITests: XCTestCase {
             let launch = app.buttons["Open Calculator on Windows"]
             XCTAssertTrue(launch.exists)
             XCTAssertEqual(launch.isEnabled, enabled)
+            if wire == "ready" {
+                let custom = app.buttons["Open Sample PC App on Windows"]
+                for _ in 0..<3 where !custom.isHittable { app.swipeUp() }
+                XCTAssertTrue(custom.isHittable && custom.isEnabled)
+                custom.tap()
+                let approve = app.buttons["Open Sample PC App"]
+                XCTAssertTrue(approve.waitForExistence(timeout: 8),
+                              "A PC-approved shortcut still requires phone confirmation")
+                let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                a.name = "Bolt-2-Custom-PC-Action-Confirmation-Simulator-Fixture"
+                a.lifetime = .keepAlways
+                add(a)
+                app.buttons["Cancel"].tap()
+                XCTAssertTrue(launch.exists)
+            }
             if wire == "activity_unavailable" {
                 let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
                 a.name = "Bolt-Read-Only-Windows-Status-Simulator-Fixture"
