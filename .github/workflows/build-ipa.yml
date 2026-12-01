@@ -19,11 +19,15 @@ on:
         description: "Retain the already verified 2.0.0 IPA for one day"
         type: boolean
         default: false
+      recover_direct:
+        description: "Prepare verified transport parts for a direct IPA download"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   compile:
-    if: ${{ !inputs.recover_install }}
+    if: ${{ !inputs.recover_install && !inputs.recover_direct }}
     runs-on: macos-15
     timeout-minutes: 55
     permissions:
@@ -32,7 +36,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 6
       - name: Verify draft stage settings and app source
         if: inputs.stage_draft
         env:
@@ -129,7 +133,7 @@ jobs:
             --jq '{draft:.isDraft,tag:.tagName,assets:[.assets[]|{name:.name,size:.size}]}'
 
   recover_install:
-    if: ${{ inputs.recover_install }}
+    if: ${{ inputs.recover_install || inputs.recover_direct }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -153,6 +157,7 @@ jobs:
           python3 scripts/verify-bundled-model.py --ipa build/Bolt-2.0.0-unsigned.ipa
           shasum -a 256 build/Bolt-2.0.0-unsigned.ipa | tee build/Bolt-2.0.0-SHA256.txt
       - uses: actions/upload-artifact@v4
+        if: ${{ inputs.recover_install && !inputs.recover_direct }}
         with:
           name: Bolt-2.0.0-install
           path: |
@@ -160,4 +165,62 @@ jobs:
             build/Bolt-2.0.0-SHA256.txt
           if-no-files-found: error
           compression-level: 0
+          retention-days: 1
+
+      - name: Split the exact IPA for authenticated file transfer
+        if: inputs.recover_direct
+        run: |
+          set -euo pipefail
+          mkdir -p build/direct
+          sha256sum -c <<< '5581b3c4aaa79d7ea2e33d9c08185aa2a24e717f9f3a7cfcc1283be2da7939c7  build/Bolt-2.0.0-unsigned.ipa'
+          split -b 450m -d -a 3 build/Bolt-2.0.0-unsigned.ipa build/direct/Bolt-2.0.0-unsigned.ipa.part-
+          test "$(find build/direct -type f | wc -l)" = 6
+          test "$(cat build/direct/*.part-* | sha256sum | cut -d ' ' -f1)" = 5581b3c4aaa79d7ea2e33d9c08185aa2a24e717f9f3a7cfcc1283be2da7939c7
+      - uses: actions/upload-artifact@v4
+        if: inputs.recover_direct
+        with:
+          name: Bolt-direct-part-000
+          path: build/direct/Bolt-2.0.0-unsigned.ipa.part-000
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: inputs.recover_direct
+        with:
+          name: Bolt-direct-part-001
+          path: build/direct/Bolt-2.0.0-unsigned.ipa.part-001
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: inputs.recover_direct
+        with:
+          name: Bolt-direct-part-002
+          path: build/direct/Bolt-2.0.0-unsigned.ipa.part-002
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: inputs.recover_direct
+        with:
+          name: Bolt-direct-part-003
+          path: build/direct/Bolt-2.0.0-unsigned.ipa.part-003
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: inputs.recover_direct
+        with:
+          name: Bolt-direct-part-004
+          path: build/direct/Bolt-2.0.0-unsigned.ipa.part-004
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: inputs.recover_direct
+        with:
+          name: Bolt-direct-part-005
+          path: build/direct/Bolt-2.0.0-unsigned.ipa.part-005
+          compression-level: 0
+          if-no-files-found: error
           retention-days: 1
