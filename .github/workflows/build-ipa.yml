@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Verify draft stage settings and app source
         if: inputs.stage_draft
         env:
@@ -39,8 +39,9 @@ jobs:
           test "$GITHUB_REF_NAME" = package/bolt-2.0-inbox
           test "$SELECTED_MODE" = full
           test "$RETAIN_FULL" = false
-          test "$(git rev-parse HEAD^)" = 11879a1d30a25bfaef9377d8dfddb48fa6d1d44b
-          git diff --exit-code HEAD^ -- . ':(exclude).github/workflows/build-ipa.yml' ':(exclude)scripts/stage-bolt-transport.py'
+          tested=11879a1d30a25bfaef9377d8dfddb48fa6d1d44b
+          git merge-base --is-ancestor "$tested" HEAD
+          git diff --exit-code "$tested" HEAD -- . ':(exclude).github/workflows/build-ipa.yml' ':(exclude)scripts/stage-bolt-transport.py'
           printf '%s\n' 'Exact tested application source; only packaging workflow and transport helper differ.'
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -96,11 +97,14 @@ jobs:
           set -euo pipefail
           ipa=build/Bolt-Bundled-unsigned.ipa
           test -s "$ipa"
-          expected="$(awk '$2=="build/Bolt-Bundled-unsigned.ipa" && $1 ~ /^[0-9a-f]+$/ {print $1}' build/verification.txt)"
-          test "${#expected}" = 64
+          expected="$(awk 'length($1)==64 && $1 ~ /^[0-9a-f]+$/ && $2 ~ /(^|[/])build[/]Bolt-Bundled-unsigned[.]ipa$/ {print $1}' build/verification.txt)"
+          if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+            echo 'Expected exactly one SHA-256 for the verified IPA in the build report.' >&2
+            exit 65
+          fi
           cp build/native-compile.txt build/Bolt-2.0.0-draft-native.txt
           cp build/verification.txt build/Bolt-2.0.0-draft-model.txt
-          python3 scripts/stage-bolt-transport.py "$ipa" build/draft-parts "$(git rev-parse HEAD^)" "$expected"
+          python3 scripts/stage-bolt-transport.py "$ipa" build/draft-parts 11879a1d30a25bfaef9377d8dfddb48fa6d1d44b "$expected"
           tag="transport-bolt-2.0.0-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
             --title "Bolt 2.0.0 verified build transport (draft)" \
