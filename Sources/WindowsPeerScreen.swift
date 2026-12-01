@@ -37,6 +37,27 @@ private struct PeerResult: Decodable {
     let executed: String
 }
 
+private struct BoltPairingTicket: Decodable {
+    let id: String
+    let number: String
+
+    var valid: Bool {
+        id.utf8.count == 32 &&
+        id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } &&
+        number.utf8.count == 6 && number.utf8.allSatisfy { (48...57).contains($0) }
+    }
+}
+
+private struct BoltPairingClaim: Decodable {
+    let status: String?
+    let key: String?
+}
+
+private struct BoltPendingPairing {
+    let target: BoltPeerIdentity
+    let ticket: BoltPairingTicket
+}
+
 struct WindowsPeerScreen: View {
     @EnvironmentObject private var network: BoltNetwork
     @Environment(\.scenePhase) private var scenePhase
@@ -45,6 +66,7 @@ struct WindowsPeerScreen: View {
     @State private var pair: BoltPeerIdentity?
     @State private var host = ""
     @State private var key = ""
+    @State private var pendingPairing: BoltPendingPairing?
     @State private var info: BoltPeerStatus?
     @State private var status = ""
     @State private var selected: BoltPeerDisplayAction?
@@ -95,6 +117,23 @@ struct WindowsPeerScreen: View {
                         .font(.footnote)
                     TextField("desktop.example.ts.net",text:$host)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    Button("Get one-time pairing code", systemImage: "number") { beginPairing() }
+                        .disabled(host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                  network.mode == .offline || work != nil || pendingPairing != nil)
+                    if let pendingPairing {
+                        LabeledContent("Match this code on Windows", value: pendingPairing.ticket.number)
+                        Text("In the Bolt Peer window, type approve followed by the number shown here.")
+                            .font(.footnote)
+                        Button("Check PC approval") { claimPairing(pendingPairing) }
+                            .disabled(network.mode == .offline || work != nil)
+                        Button("Cancel one-time pairing", role: .cancel) {
+                            work?.cancel()
+                            self.pendingPairing = nil
+                        }
+                    } else {
+                        Text("On Windows, open the local pairing console and type begin. You can also use a private key below.")
+                            .font(.footnote)
+                    }
                     SecureField("Private pairing key",text:$key)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                     Button("Save pairing") {save()}
@@ -115,6 +154,7 @@ struct WindowsPeerScreen: View {
         }
         .onChange(of:network.generation) {_,_ in
             work?.cancel()
+            pendingPairing = nil
             info = nil
             confirm = false
             status = network.mode == .offline ? "Offline mode enabled. PC requests stopped." : "Auto is on. Check connection when ready."
@@ -127,11 +167,78 @@ struct WindowsPeerScreen: View {
         }
     }
 
+    private func beginPairing() {
+        guard work == nil, pendingPairing == nil, network.mode == .auto else { return }
+        var random = [UInt8](repeating: 0, count: 32)
+        let result = random.withUnsafeMutableBytes { buffer in
+            SecRandomCopyBytes(kSecRandomDefault, buffer.count, buffer.baseAddress!)
+        }
+        guard result == errSecSuccess else {
+            status = "Could not start a secure pairing."
+            return
+        }
+        let proof = random.map { String(format: "%02x", $0) }.joined()
+        guard let target = try? BoltPeerIdentity(host: host, key: proof) else {
+            status = "Enter the full Tailscale hostname."
+            return
+        }
+        let generation = network.generation
+        status = "Requesting a pairing code."
+        work = Task {
+            defer { work = nil }
+            do {
+                let data = try await network.peerPairingJSON(target)
+                let ticket = try JSONDecoder().decode(BoltPairingTicket.self, from: data)
+                try Task.checkCancellation()
+                guard ticket.valid, generation == network.generation else { throw BoltPeerError.badReply }
+                pendingPairing = .init(target: target, ticket: ticket)
+                status = "Approve the matching code on Windows."
+            } catch is CancellationError {}
+            catch { status = "No code available. Open one-time pairing on Windows, then try again." }
+        }
+    }
+
+    private func claimPairing(_ pending: BoltPendingPairing) {
+        guard work == nil, network.mode == .auto else { return }
+        let generation = network.generation
+        work = Task {
+            defer { work = nil }
+            do {
+                let data = try await network.peerPairingJSON(pending.target, ticketID: pending.ticket.id)
+                let reply = try JSONDecoder().decode(BoltPairingClaim.self, from: data)
+                try Task.checkCancellation()
+                guard generation == network.generation else { throw CancellationError() }
+                if reply.status == "waiting_for_pc_approval", reply.key == nil {
+                    status = "Still waiting for approval on Windows."
+                    return
+                }
+                guard reply.status == nil, let newKey = reply.key else { throw BoltPeerError.badReply }
+                let identity = try BoltPeerIdentity(host: pending.target.host, key: newKey)
+                let connected = try await network.peerJSON(identity)
+                let replyStatus = try BoltPeerStatus.decode(connected)
+                try Task.checkCancellation()
+                guard generation == network.generation else { throw CancellationError() }
+                try BoltPeerVault.save(identity)
+                pair = identity
+                info = replyStatus
+                pendingPairing = nil
+                host = ""
+                key = ""
+                status = replyStatus.connectionSummary
+            } catch is CancellationError {}
+            catch {
+                pendingPairing = nil
+                status = "Could not complete pairing. Start a fresh code on Windows."
+            }
+        }
+    }
+
     private func save() {
         do {
             let identity = try BoltPeerIdentity(host:host,key:key)
             try BoltPeerVault.save(identity)
             pair = identity
+            pendingPairing = nil
             host = ""
             key = ""
             status = "Saved on this iPhone. Check connection when ready."

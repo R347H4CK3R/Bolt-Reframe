@@ -14,6 +14,8 @@ enum BoltPeerError: LocalizedError {
 enum BoltPeerEndpoint: String {
     case status = "/v1/status"
     case actions = "/v1/actions"
+    case pairRequest = "/v1/pair/request"
+    case pairClaim = "/v1/pair/claim"
 }
 
 enum BoltPeerAction: String, CaseIterable, Identifiable, Codable {

@@ -32,3 +32,14 @@ python .\bolt_peer.py --key-file $key --apps-file $actions
 ```
 
 Replace the example path with your installed app's actual executable in Program Files, and choose an ID (lowercase letters, digits, hyphens or underscores). To remove it, run `python .\manage_bolt_actions.py --file $actions remove wordpad`. Restart Bolt Peer after any list change, then tap **Check connection** in Bolt's Windows PC screen. Keep the same pairing key. A changed executable is blocked until you add it again locally; shell launchers, arguments, and elevation are not supported.
+
+## One-time pairing (2.0 candidate)
+
+Existing paired phones do not need to pair again. To pair an additional device, keep the local helper on the same private Tailscale Serve route and start it in a regular Windows terminal with the additional option `--pairing-console`. Use the same existing key file and, if used previously, the same `--apps-file`.
+
+1. Type `begin` locally in the Bolt Peer console.
+2. On the iPhone, enter the complete private Tailscale hostname in **Toolbox → Windows PC**, then tap **Get one-time pairing code**.
+3. Back in that Windows console, type `approve NUMBER`, replacing NUMBER with the exact six digits shown on your iPhone. Do not approve a number from anyone else's phone.
+4. On your iPhone, tap **Check PC approval** before two minutes elapse.
+
+The code matches a pending request; it is not a password. The result is a separate credential for that phone. Use `devices` and `revoke ID` in the local terminal to remove a phone's credential. Use `cancel` to close new pairing without changing existing devices. A Windows restart closes enrollment, and does not remove successfully paired phones. This flow must not run behind Tailscale Funnel or any public port.

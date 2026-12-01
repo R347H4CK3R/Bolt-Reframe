@@ -84,7 +84,24 @@ final class BoltNetwork: ObservableObject {
         return try await fetch(request,maxBytes:65_536)
     }
 
-    private func fetch(_ request: URLRequest,maxBytes: Int) async throws -> Data {
+    func peerPairingJSON(_ target: BoltPeerIdentity, ticketID: String? = nil) async throws -> Data {
+        guard mode == .auto else { throw BoltConnectionError.offline }
+        let checked = try BoltPeerIdentity(host: target.host, key: target.key)
+        guard let url = checked.url(for: ticketID == nil ? .pairRequest : .pairClaim) else {
+            throw BoltPeerError.badPair
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var fields = ["proof": checked.key,
+                      "request_id": UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()]
+        if let ticketID { fields["ticket_id"] = ticketID }
+        request.httpBody = try JSONEncoder().encode(fields)
+        return try await fetch(request, maxBytes: 1_024,
+                               acceptedCodes: ticketID == nil ? [201] : [200, 202])
+    }
+
+    private func fetch(_ request: URLRequest, maxBytes: Int, acceptedCodes: Set<Int> = [200]) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 7
         config.timeoutIntervalForResource = 10
@@ -99,7 +116,7 @@ final class BoltNetwork: ObservableObject {
         do {
             let (stream, response) = try await session.bytes(for:request)
             try gate.assertCurrent(token)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+            guard let http = response as? HTTPURLResponse, acceptedCodes.contains(http.statusCode),
                   http.expectedContentLength <= Int64(maxBytes) else { throw BoltConnectionError.response }
             var bytes = Data()
             for try await byte in stream {

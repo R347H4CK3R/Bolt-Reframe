@@ -100,6 +100,22 @@ class Enrollment:
             item.approved = True
             return True
 
+    def approve_number_locally(self, number: str) -> bool:
+        if not isinstance(number, str) or not _NUMBER.fullmatch(number):
+            return False
+        with self._lock:
+            if not self._active():
+                return False
+            for item in self._pending.values():
+                if not item.approved and hmac.compare_digest(item.number, number):
+                    item.approved = True
+                    return True
+            return False
+
+    def list_devices_locally(self) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(self._devices)
+
     def claim(self, ident: str, proof: str) -> Grant | None:
         if not _valid_secret(proof):
             raise EnrollmentError("Unknown, expired, or invalid pairing.")

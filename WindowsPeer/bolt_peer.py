@@ -15,7 +15,10 @@ import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from bolt_device_store import DeviceStore
+from bolt_enrollment import Enrollment, EnrollmentError
 from bolt_local_apps import LocalApps
+from threading import Thread
 
 ACTIONS = {"open_calculator": "calc.exe", "open_notepad": "notepad.exe"}
 BUILTIN_EXTRAS = {"paint": ("mspaint.exe", "Paint"), "character_map": ("charmap.exe", "Character Map")}
@@ -92,8 +95,13 @@ class _PeerRequest(BaseHTTPRequestHandler):
 
     def verify(self) -> bool:
         supplied = self.headers.get_all("Authorization") or []
-        if len(supplied) == 1 and hmac.compare_digest(supplied[0].encode("latin-1"), self.server.auth):
-            return True
+        if len(supplied) == 1:
+            candidate = supplied[0]
+            if hmac.compare_digest(candidate.encode("latin-1"), self.server.auth):
+                return True
+            gate = self.server.enrollment
+            if gate is not None and candidate.startswith("Bearer ") and gate.accepts(candidate[7:]):
+                return True
         # Windows can reset the connection before sending 401 if bytes are
         # left unread. Drain only a small, fixed-length POST; never parse it.
         lengths = self.headers.get_all("Content-Length") or []
@@ -120,7 +128,51 @@ class _PeerRequest(BaseHTTPRequestHandler):
             body["extra_actions"] = [{"id": ident, "title": title} for ident, title in self.server.extensions.items()]
         self.send_json(200, body)
 
+    def pair_post(self) -> None:
+        lengths = self.headers.get_all("Content-Length") or []
+        if (self.headers.get("Transfer-Encoding") or len(lengths) != 1 or
+                not re.fullmatch(r"[0-9]{1,3}", lengths[0]) or
+                not 0 < int(lengths[0]) <= 512):
+            self.send_json(400, {"error": "invalid_size"})
+            return
+        try:
+            raw = self.rfile.read(int(lengths[0]))
+            data = json.loads(raw)
+        except (ValueError, OSError):
+            self.send_json(400, {"error": "invalid_pairing_request"})
+            return
+        form = {"proof", "request_id"}
+        is_request = self.path == "/v1/pair/request"
+        if not is_request:
+            form.add("ticket_id")
+        if (self.headers.get_content_type() != "application/json" or
+                self.headers.get_all("Authorization") or not isinstance(data, dict) or
+                set(data) != form or not all(isinstance(x, str) for x in data.values()) or
+                not REQUEST_ID.fullmatch(data["request_id"]) or
+                (not is_request and not REQUEST_ID.fullmatch(data["ticket_id"]))):
+            self.send_json(400, {"error": "invalid_pairing_request"})
+            return
+        gate = self.server.enrollment
+        if gate is None:
+            self.send_json(404, {"error": "pairing_not_configured"})
+            return
+        try:
+            if is_request:
+                ticket = gate.request(data["proof"])
+                self.send_json(201, {"id": ticket.id, "number": ticket.number})
+                return
+            grant = gate.claim(data["ticket_id"], data["proof"])
+            if grant is None:
+                self.send_json(202, {"status": "waiting_for_pc_approval"})
+                return
+            self.send_json(200, {"key": grant.secret, "device_id": grant.device_id})
+        except EnrollmentError:
+            self.send_json(403, {"error": "pairing_denied_or_expired"})
+
     def do_POST(self):
+        if self.path in ("/v1/pair/request", "/v1/pair/claim"):
+            self.pair_post()
+            return
         if not self.verify():
             return
         if self.path != "/v1/actions":
@@ -172,10 +224,11 @@ class _PeerRequest(BaseHTTPRequestHandler):
         print("Bolt Peer: supported desktop action launched:", action, flush=True)
         self.send_json(200, {"executed": action})
 
-def create_server(port: int, token: str, desktop) -> _PeerServer:
+def create_server(port: int, token: str, desktop, enrollment=None) -> _PeerServer:
     if not PAIR_KEY.fullmatch(token):
         raise ValueError("Expected a generated 64-character pairing key.")
     srv = _PeerServer(("127.0.0.1", port), _PeerRequest)
+    srv.enrollment = enrollment
     srv.auth = ("Bearer " + token).encode("ascii")
     srv.desktop = desktop
     srv.extensions = desktop.extra_actions() if isinstance(desktop, WindowsDesktop) else {}
@@ -192,12 +245,40 @@ def elevated_process() -> bool | None:
     except (AttributeError, OSError):
         return None
 
+def local_pairing_console(gate: Enrollment) -> None:
+    print("Local pairing: type begin, approve NUMBER, cancel, devices, or revoke ID.", flush=True)
+    try:
+        for line in sys.stdin:
+            fields = line.strip().split()
+            if fields == ["begin"]:
+                gate.open_locally()
+                print("Pairing open for two minutes. Start pairing on your iPhone.", flush=True)
+            elif len(fields) == 2 and fields[0] == "approve":
+                print("Approved." if gate.approve_number_locally(fields[1]) else "No matching request.",
+                      flush=True)
+            elif fields == ["cancel"]:
+                gate.close_locally()
+                print("Pairing closed.", flush=True)
+            elif fields == ["devices"]:
+                print("Paired device IDs: " + (", ".join(gate.list_devices_locally()) or "none"),
+                      flush=True)
+            elif len(fields) == 2 and fields[0] == "revoke":
+                try:
+                    print("Removed." if gate.revoke_locally(fields[1]) else "No matching device.",
+                          flush=True)
+                except EnrollmentError:
+                    print("Could not update the local pairing list.", flush=True)
+    finally:
+        gate.close_locally()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--key-file", type=Path, required=True)
     p.add_argument("--init-key", action="store_true")
     p.add_argument("--port", type=int, default=48771)
     p.add_argument("--apps-file", type=Path, help="PC-owned local application list")
+    p.add_argument("--pairing-console", action="store_true", help="Allow enrollment from this local terminal")
     args = p.parse_args()
     if sys.platform != "win32":
         p.error("The real peer runs only on Windows. Use unit tests for other hosts.")
@@ -215,7 +296,13 @@ def main():
     if args.apps_file is not None:
         with args.apps_file.open(encoding="utf-8-sig") as source:
             apps = LocalApps.load(source.read(64_001))
-    with create_server(args.port, key, WindowsDesktop(apps)) as server:
+    if args.pairing_console and not sys.stdin.isatty():
+        p.error("Use an interactive Windows terminal for local pairing approval.")
+    devices = args.key_file.with_name("devices.json")
+    enroll = Enrollment(store=DeviceStore(devices)) if args.pairing_console or devices.exists() else None
+    with create_server(args.port, key, WindowsDesktop(apps), enroll) as server:
+        if args.pairing_console:
+            Thread(target=local_pairing_console, args=(enroll,), daemon=True).start()
         print(f"Bolt Peer listening only on 127.0.0.1:{server.server_port}. Ctrl+C stops it.", flush=True)
         try:
             server.serve_forever()
