@@ -22,7 +22,7 @@ final class BoltChatUsabilityUITests: XCTestCase {
         XCTAssertEqual(composer.value as? String, "My unfinished draft")
     }
 
-    func testChatSurvivesRestartReopensAndExportsToFiles() {
+    func testChatSurvivesRestartReopensAndExportsToFiles() throws {
         let app = XCUIApplication()
         app.launchEnvironment["BOLT_CHAT_TEST_NAMESPACE"] = UUID().uuidString
         app.launch()
@@ -69,14 +69,21 @@ final class BoltChatUsabilityUITests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Move", "Copy"])).firstMatch
         let outside = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Move", "Copy"])).firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 8) || outside.waitForExistence(timeout: 4),
-                      "Save to Files must open the system document picker")
+        // The system picker can appear in either process, including while XCTest
+        // is querying the other one. Poll both within one bounded deadline.
+        let deadline = Date().addingTimeInterval(25)
+        var readyButton: XCUIElement?
+        repeat {
+            if save.exists && save.isHittable { readyButton = save; break }
+            if outside.exists && outside.isHittable { readyButton = outside; break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.20))
+        } while Date() < deadline
+        let destinationButton = try XCTUnwrap(readyButton,
+                                              "Save to Files must open a usable system document picker")
         let files = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         files.name = "Bolt-021-Files-Export"
         files.lifetime = .keepAlways
         add(files)
-        let destinationButton = save.exists && save.isHittable ? save : outside
-        XCTAssertTrue(destinationButton.isHittable, "The document picker must offer a destination action")
         destinationButton.tap()
         // Check the FileDocument export completion callback, not just picker presentation.
         XCTAssertTrue(app.staticTexts["Chat saved to Files."].waitForExistence(timeout: 15),
