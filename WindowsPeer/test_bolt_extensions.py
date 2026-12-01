@@ -26,6 +26,21 @@ class BridgeExtensionTests(BridgeHTTPTests):
         self.assertEqual(self.req("POST", "/v1/actions", payload={"action": "local_example"})[0], 200)
         self.assertEqual(self.host.started, ["local_example"])
 
+    def test_stale_phone_action_is_rejected_after_registry_removal(self):
+        self.server.extensions = {"local_example": "Example App"}
+        code, status = self.req("GET", "/v1/status")
+        self.assertEqual(code, 200)
+        self.assertEqual(status["extra_actions"][0]["id"], "local_example")
+        # This is the refreshed allowlist the peer loads at restart.
+        self.server.extensions = {}
+        code, current = self.req("GET", "/v1/status")
+        self.assertEqual(code, 200)
+        self.assertNotIn("extra_actions", current)
+        code, error = self.req("POST", "/v1/actions", payload={"action": "local_example"})
+        self.assertEqual(code, 400)
+        self.assertEqual(error["error"], "unsupported_action")
+        self.assertEqual(self.host.started, [])
+
     def test_registered_launch_resolves_only_approved_app(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"ProgramFiles": temp}):
             import hashlib

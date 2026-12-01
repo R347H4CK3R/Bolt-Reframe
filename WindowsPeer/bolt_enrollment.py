@@ -45,12 +45,21 @@ def _digest(value: str) -> bytes:
 
 
 class Enrollment:
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, *, store=None):
         self._clock = clock
         self._lock = Lock()
         self._until = 0.0
         self._pending: dict[str, _Pending] = {}
-        self._devices: dict[str, bytes] = {}
+        self._store = store
+        self._devices: dict[str, bytes] = {} if store is None else store.load()
+
+    def _write_devices(self, proposed: dict[str, bytes]) -> None:
+        if self._store is not None:
+            try:
+                self._store.save(proposed)
+            except (OSError, ValueError) as ex:
+                raise EnrollmentError("Could not save paired devices locally.") from ex
+        self._devices = proposed
 
     def open_locally(self) -> None:
         with self._lock:
@@ -104,7 +113,7 @@ class Enrollment:
                 raise EnrollmentError("Remove an existing device before pairing a new one.")
             device_id = secrets.token_hex(16)
             secret = secrets.token_hex(32)
-            self._devices[device_id] = _digest(secret)
+            self._write_devices({**self._devices, device_id: _digest(secret)})
             del self._pending[ident]
             return Grant(device_id, secret)
 
@@ -120,4 +129,9 @@ class Enrollment:
 
     def revoke_locally(self, device_id: str) -> bool:
         with self._lock:
-            return self._devices.pop(device_id, None) is not None
+            if device_id not in self._devices:
+                return False
+            updated = dict(self._devices)
+            del updated[device_id]
+            self._write_devices(updated)
+            return True
