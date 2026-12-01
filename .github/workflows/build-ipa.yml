@@ -1,4 +1,4 @@
-name: Bolt private iPhone verification
+name: Bolt iPhone package and verification
 on:
   workflow_dispatch:
     inputs:
@@ -11,14 +11,37 @@ on:
         description: "Retain the 2.5 GB IPA only with enough approved storage"
         type: boolean
         default: false
+      stage_draft:
+        description: "Stage verified IPA parts in a GitHub draft for direct-file delivery"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   compile:
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 55
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify draft stage settings and app source
+        if: inputs.stage_draft
+        env:
+          SELECTED_MODE: ${{ inputs.build_mode }}
+          RETAIN_FULL: ${{ inputs.retain_full_ipa }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = R347H4CK3R/Bolt-Reframe
+          test "$GITHUB_REF_NAME" = package/bolt-2.0-inbox
+          test "$SELECTED_MODE" = full
+          test "$RETAIN_FULL" = false
+          test "$(git rev-parse HEAD^)" = 11879a1d30a25bfaef9377d8dfddb48fa6d1d44b
+          git diff --exit-code HEAD^ -- . ':(exclude).github/workflows/build-ipa.yml' ':(exclude)scripts/stage-bolt-transport.py'
+          printf '%s\n' 'Exact tested application source; only packaging workflow and transport helper differ.'
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Test local tools and sandbox
@@ -44,23 +67,44 @@ jobs:
             *) exit 64 ;;
           esac
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.stage_draft }}
         with:
           name: Bolt-native-verification
           path: build/native-compile.txt
           if-no-files-found: error
           retention-days: 2
       - uses: actions/upload-artifact@v4
-        if: inputs.build_mode == 'full'
+        if: ${{ inputs.build_mode == 'full' && !inputs.stage_draft }}
         with:
           name: Bolt-model-verification
           path: build/verification.txt
           if-no-files-found: error
           retention-days: 2
       - uses: actions/upload-artifact@v4
-        if: inputs.build_mode == 'full' && inputs.retain_full_ipa
+        if: inputs.build_mode == 'full' && inputs.retain_full_ipa && !inputs.stage_draft
         with:
           name: Bolt-bundled-unsigned-IPA
           path: build/Bolt-Bundled-unsigned.ipa
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Stage verified file under the release asset size limit
+        if: inputs.stage_draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ipa=build/Bolt-Bundled-unsigned.ipa
+          test -s "$ipa"
+          expected="$(awk '$2=="build/Bolt-Bundled-unsigned.ipa" && $1 ~ /^[0-9a-f]+$/ {print $1}' build/verification.txt)"
+          test "${#expected}" = 64
+          cp build/native-compile.txt build/Bolt-2.0.0-draft-native.txt
+          cp build/verification.txt build/Bolt-2.0.0-draft-model.txt
+          python3 scripts/stage-bolt-transport.py "$ipa" build/draft-parts "$(git rev-parse HEAD^)" "$expected"
+          tag="transport-bolt-2.0.0-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "Bolt 2.0.0 verified build transport (draft)" \
+            --notes "Internal parts of one verified unsigned IPA. Do not publish these parts as an update." \
+            build/draft-parts/* build/Bolt-2.0.0-draft-native.txt build/Bolt-2.0.0-draft-model.txt
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName,assets \
+            --jq '{draft:.isDraft,tag:.tagName,assets:[.assets[]|{name:.name,size:.size}]}'
