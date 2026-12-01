@@ -15,8 +15,10 @@ import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from bolt_local_apps import LocalApps
 
 ACTIONS = {"open_calculator": "calc.exe", "open_notepad": "notepad.exe"}
+BUILTIN_EXTRAS = {"paint": ("mspaint.exe", "Paint"), "character_map": ("charmap.exe", "Character Map")}
 GAME_OR_CLIENT = {
     "cod.exe", "codhq.exe", "steam.exe", "epicgameslauncher.exe",
     "fortniteclient-win64-shipping.exe", "valorant-win64-shipping.exe",
@@ -26,6 +28,15 @@ PAIR_KEY = re.compile(r"[a-f0-9]{64}\Z")
 REQUEST_ID = re.compile(r"[a-f0-9]{32}\Z")
 
 class WindowsDesktop:
+    def __init__(self, apps: LocalApps | None = None):
+        self.apps = LocalApps({}) if apps is None else apps
+
+    def extra_actions(self) -> dict[str, str]:
+        result = {ident: title for ident, (name, title) in BUILTIN_EXTRAS.items()
+                  if self._system_exe(name).is_file()}
+        result.update(self.apps.titles())
+        return result
+
     @staticmethod
     def _system_exe(name: str) -> Path:
         return Path(os.environ["SystemRoot"]) / "System32" / name
@@ -44,7 +55,14 @@ class WindowsDesktop:
             return None
 
     def launch(self, action: str) -> None:
-        exe = self._system_exe(ACTIONS[action])
+        if action.startswith("local_"):
+            exe = self.apps.get_path(action[6:])
+            roots = [Path(value).resolve() for name in ("ProgramFiles", "ProgramFiles(x86)")
+                     if (value := os.environ.get(name))]
+            if not any(exe.is_relative_to(root) for root in roots):
+                raise ValueError("The application must be installed in Program Files.")
+        else:
+            exe = self._system_exe(ACTIONS[action] if action in ACTIONS else BUILTIN_EXTRAS[action][0])
         if not exe.is_file():
             raise OSError("App is unavailable")
         subprocess.Popen([str(exe)], cwd=str(exe.parent), close_fds=True, shell=False)
@@ -76,6 +94,16 @@ class _PeerRequest(BaseHTTPRequestHandler):
         supplied = self.headers.get_all("Authorization") or []
         if len(supplied) == 1 and hmac.compare_digest(supplied[0].encode("latin-1"), self.server.auth):
             return True
+        # Windows can reset the connection before sending 401 if bytes are
+        # left unread. Drain only a small, fixed-length POST; never parse it.
+        lengths = self.headers.get_all("Content-Length") or []
+        if self.command == "POST" and not self.headers.get("Transfer-Encoding") and len(lengths) == 1:
+            raw_length = lengths[0]
+            if re.fullmatch(r"[0-9]{1,3}", raw_length) and 0 < int(raw_length) <= 512:
+                try:
+                    self.rfile.read(int(raw_length))
+                except OSError:
+                    return False
         self.send_json(401, {"error": "pairing_required"})
         return False
 
@@ -87,8 +115,10 @@ class _PeerRequest(BaseHTTPRequestHandler):
             return
         busy = self.server.desktop.busy()
         activity = "ready" if busy is False else "game_active" if busy is True else "activity_unavailable"
-        self.send_json(200, {"protocol": 1, "actions": sorted(ACTIONS), "launch_ready": busy is False,
-                             "activity": activity})
+        body = {"protocol": 1, "actions": sorted(ACTIONS), "launch_ready": busy is False, "activity": activity}
+        if self.server.extensions:
+            body["extra_actions"] = [{"id": ident, "title": title} for ident, title in self.server.extensions.items()]
+        self.send_json(200, body)
 
     def do_POST(self):
         if not self.verify():
@@ -113,7 +143,7 @@ class _PeerRequest(BaseHTTPRequestHandler):
         except (ValueError, UnicodeError, TimeoutError):
             action = None
             request_id = None
-        if not isinstance(action, str) or action not in ACTIONS or not isinstance(request_id,str) or not REQUEST_ID.fullmatch(request_id):
+        if not isinstance(action, str) or (action not in ACTIONS and action not in self.server.extensions) or not isinstance(request_id,str) or not REQUEST_ID.fullmatch(request_id):
             self.send_json(400, {"error": "unsupported_action"})
             return
         now = time.monotonic()
@@ -136,7 +166,7 @@ class _PeerRequest(BaseHTTPRequestHandler):
         history.append(now)
         try:
             self.server.desktop.launch(action)
-        except OSError:
+        except (KeyError, OSError, ValueError):
             self.send_json(503, {"error": "app_unavailable"})
             return
         print("Bolt Peer: supported desktop action launched:", action, flush=True)
@@ -148,6 +178,7 @@ def create_server(port: int, token: str, desktop) -> _PeerServer:
     srv = _PeerServer(("127.0.0.1", port), _PeerRequest)
     srv.auth = ("Bearer " + token).encode("ascii")
     srv.desktop = desktop
+    srv.extensions = desktop.extra_actions() if isinstance(desktop, WindowsDesktop) else {}
     srv.launches = deque()
     srv.issued = {}
     return srv
@@ -166,6 +197,7 @@ def main():
     p.add_argument("--key-file", type=Path, required=True)
     p.add_argument("--init-key", action="store_true")
     p.add_argument("--port", type=int, default=48771)
+    p.add_argument("--apps-file", type=Path, help="PC-owned local application list")
     args = p.parse_args()
     if sys.platform != "win32":
         p.error("The real peer runs only on Windows. Use unit tests for other hosts.")
@@ -179,7 +211,11 @@ def main():
         p.error("Start Bolt Peer in a standard Windows session, not as Administrator.")
     with args.key_file.open(encoding="ascii") as file:
         key = file.read(67).strip()
-    with create_server(args.port, key, WindowsDesktop()) as server:
+    apps = None
+    if args.apps_file is not None:
+        with args.apps_file.open(encoding="utf-8-sig") as source:
+            apps = LocalApps.load(source.read(64_001))
+    with create_server(args.port, key, WindowsDesktop(apps)) as server:
         print(f"Bolt Peer listening only on 127.0.0.1:{server.server_port}. Ctrl+C stops it.", flush=True)
         try:
             server.serve_forever()

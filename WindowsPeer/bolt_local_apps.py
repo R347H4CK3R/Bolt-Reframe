@@ -51,6 +51,9 @@ class LocalApps:
             entries[ident] = Entry(ident, title.strip(), path, digest)
         return cls(entries)
 
+    def titles(self) -> dict[str, str]:
+        return {"local_" + ident: entry.title for ident, entry in self._entries.items()}
+
     def get_path(self, ident: str) -> Path:
         entry = self._entries[ident]
         if entry.path.is_symlink() or not entry.path.is_file():

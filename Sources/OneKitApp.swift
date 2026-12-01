@@ -915,6 +915,11 @@ private struct BoltToolbox: View {
                     }
                     .padding(.vertical, 7)
                 }
+                Section("Connect a device") {
+                    NavigationLink { WindowsPeerScreen() } label: {
+                        entry("Windows PC", "Check the connection and open supported apps.", "desktopcomputer", .blue)
+                    }
+                }
                 Section("Create and find") {
                     NavigationLink { BoltStudioHome() } label: {
                         entry("Studio", "Photo, video planning, writing, code and prompts.", "sparkles", .mint)
@@ -939,11 +944,6 @@ private struct BoltToolbox: View {
                     }
                     NavigationLink { RecipeScreen() } label: {
                         entry("Tool recipes", "Save repeatable steps for your built-in tools.", "shippingbox", .orange)
-                    }
-                }
-                Section("Connect a device") {
-                    NavigationLink { WindowsPeerScreen() } label: {
-                        entry("Windows PC", "Check the connection and open supported apps.", "desktopcomputer", .blue)
                     }
                 }
                 Section {

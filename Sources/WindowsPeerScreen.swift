@@ -34,7 +34,7 @@ private enum BoltPeerVault {
 }
 
 private struct PeerResult: Decodable {
-    let executed: BoltPeerAction
+    let executed: String
 }
 
 struct WindowsPeerScreen: View {
@@ -47,7 +47,7 @@ struct WindowsPeerScreen: View {
     @State private var key = ""
     @State private var info: BoltPeerStatus?
     @State private var status = ""
-    @State private var selected: BoltPeerAction?
+    @State private var selected: BoltPeerDisplayAction?
     @State private var confirm = false
     @State private var work: Task<Void,Never>?
 
@@ -72,7 +72,18 @@ struct WindowsPeerScreen: View {
                 }
                 if let info {
                     Section("PC actions") {
-                        ForEach(info.actions) { action in
+                        NavigationLink("Add or remove PC actions") {
+                            Form {
+                                Section("On your Windows computer") {
+                                    Text("Use the Bolt Peer action manager to add or remove an installed app. Restart Bolt Peer, then tap Check connection here.")
+                                }
+                                Section("Access") {
+                                    Text("Bolt opens only the apps you approve on Windows. It cannot add actions, pass command arguments, or request administrator rights from your iPhone.")
+                                }
+                            }
+                            .navigationTitle("Manage PC actions")
+                        }
+                        ForEach(info.displayActions) { action in
                             Button("Open "+action.title+" on Windows") {selected = action;confirm = true}
                                 .disabled(network.mode == .offline || !info.canLaunch || work != nil)
                         }
@@ -206,7 +217,7 @@ struct WindowsPeerScreen: View {
         }
     }
 
-    private func launch(_ action: BoltPeerAction,on peer: BoltPeerIdentity) {
+    private func launch(_ action: BoltPeerDisplayAction,on peer: BoltPeerIdentity) {
         #if DEBUG
         guard simulatorActivity == nil else { return }
         #endif
@@ -216,11 +227,11 @@ struct WindowsPeerScreen: View {
         work = Task {
             defer {work = nil}
             do {
-                let data = try await network.peerJSON(peer,action:action)
+                let data = try await network.peerJSON(peer,action:action.id)
                 let reply = try JSONDecoder().decode(PeerResult.self,from:data)
                 try Task.checkCancellation()
                 guard generation == network.generation else {throw CancellationError()}
-                guard reply.executed == action else {throw BoltPeerError.badReply}
+                guard reply.executed == action.id else {throw BoltPeerError.badReply}
                 status = "Windows confirmed: opened "+action.title+"."
             } catch is CancellationError { }
             catch {status = "Couldn’t verify the action. Check Windows before retrying."}

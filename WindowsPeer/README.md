@@ -15,3 +15,20 @@ This optional foreground process accepts only two confirmed actions on the PC: o
 4. To stop the peer, use Ctrl+C in its Windows console. Forget the pairing on your phone, and rotate the key on the PC if it is no longer private. Bolt's Offline mode blocks PC requests and does not replay them after reconnection.
 
 Test without launching any apps: `python -m unittest discover -s WindowsPeer -v` from the repository root. Loopback tests simulate Windows effects and do not certify physical iPhone connectivity.
+
+## Add your own PC actions
+
+The updated Windows helper can advertise Paint and Character Map when those apps are present. It also supports a local list of app shortcuts. Each shortcut launches one explicitly registered executable without arguments, using the normal Windows user, after you confirm on your phone. The phone cannot register an app or change the list.
+
+In a regular PowerShell window, from the `WindowsPeer` folder:
+
+```powershell
+$d = Join-Path $env:LOCALAPPDATA 'BoltPeer'
+$key = Join-Path $d 'pairing.key'
+$actions = Join-Path $d 'actions.json'
+python .\manage_bolt_actions.py --file $actions add wordpad 'My app' 'C:\Program Files\Vendor\App.exe'
+python .\manage_bolt_actions.py --file $actions list
+python .\bolt_peer.py --key-file $key --apps-file $actions
+```
+
+Replace the example path with your installed app's actual executable in Program Files, and choose an ID (lowercase letters, digits, hyphens or underscores). To remove it, run `python .\manage_bolt_actions.py --file $actions remove wordpad`. Restart Bolt Peer after any list change, then tap **Check connection** in Bolt's Windows PC screen. Keep the same pairing key. A changed executable is blocked until you add it again locally; shell launchers, arguments, and elevation are not supported.

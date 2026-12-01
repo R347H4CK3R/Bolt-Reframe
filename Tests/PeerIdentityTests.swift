@@ -31,6 +31,20 @@ struct PeerIdentityTests {
         let unknown = try status(true, "new_status")
         let oldReady = try status(true, nil)
         precondition(!blocked.canLaunch && !contradictory.canLaunch && !unknown.canLaunch && oldReady.canLaunch)
+        let extensionReply: [String: Any] = [
+            "protocol": 1, "actions": ["open_notepad"], "launch_ready": true,
+            "extra_actions": [["id": "paint", "title": "Paint"],
+                              ["id": "local_example", "title": "Example App"]]]
+        let actions = try BoltPeerStatus.decode(JSONSerialization.data(withJSONObject: extensionReply)).displayActions
+        precondition(actions.map(\.id) == ["open_notepad", "paint", "local_example"])
+        for bad in ["open_notepad", "cmd.exe", "local_../path"] {
+            var invalid = extensionReply
+            invalid["extra_actions"] = [["id": bad, "title": "No"]]
+            do {
+                _ = try BoltPeerStatus.decode(JSONSerialization.data(withJSONObject: invalid))
+                preconditionFailure("Accepted an unrecognized action")
+            } catch BoltPeerError.badReply {}
+        }
         print("PASS: status distinguishes the two blocked states and falls back safely")
         print("PASS: exact tailnet DNS target and fixed action/status paths")
     }

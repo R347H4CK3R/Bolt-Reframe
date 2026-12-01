@@ -48,22 +48,44 @@ struct BoltPeerIdentity: Codable {
     }
 }
 
+struct BoltPeerDisplayAction: Decodable, Identifiable {
+    let id: String
+    let title: String
+
+    var validExtension: Bool {
+        let safe = id == "paint" || id == "character_map" ||
+            id.range(of: #"^local_[a-z][a-z0-9_-]{1,39}$"#, options: .regularExpression) != nil
+        return safe && (1...80).contains(title.count) &&
+            !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !title.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+    }
+}
+
 struct BoltPeerStatus: Decodable {
     let protocolVersion: Int
     let launchReady: Bool
     let actions: [BoltPeerAction]
     let activity: String?
+    let extraActions: [BoltPeerDisplayAction]?
+
+    var displayActions: [BoltPeerDisplayAction] {
+        actions.map { .init(id: $0.rawValue, title: $0.title) } + (extraActions ?? [])
+    }
 
     enum CodingKeys: String, CodingKey {
         case protocolVersion = "protocol"
         case launchReady = "launch_ready"
         case actions, activity
+        case extraActions = "extra_actions"
     }
 
     static func decode(_ data: Data) throws -> Self {
         let reply = try JSONDecoder().decode(Self.self, from: data)
         guard reply.protocolVersion == 1, reply.actions.count <= 2,
-              Set(reply.actions).count == reply.actions.count else { throw BoltPeerError.badReply }
+              Set(reply.actions).count == reply.actions.count,
+              (reply.extraActions?.count ?? 0) <= 66,
+              (reply.extraActions ?? []).allSatisfy({ $0.validExtension }),
+              Set(reply.displayActions.map(\.id)).count == reply.displayActions.count else { throw BoltPeerError.badReply }
         return reply
     }
 

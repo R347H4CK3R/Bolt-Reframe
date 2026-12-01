@@ -69,7 +69,7 @@ final class BoltNetwork: ObservableObject {
         return text
     }
 
-    func peerJSON(_ pair: BoltPeerIdentity, action: BoltPeerAction? = nil) async throws -> Data {
+    func peerJSON(_ pair: BoltPeerIdentity, action: String? = nil) async throws -> Data {
         guard mode == .auto else { throw BoltConnectionError.offline }
         let verified = try BoltPeerIdentity(host:pair.host,key:pair.key)
         guard let url = verified.url(for:action == nil ? .status : .actions) else { throw BoltPeerError.badPair }
@@ -79,9 +79,9 @@ final class BoltNetwork: ObservableObject {
         if let action {
             request.httpMethod = "POST"
             request.setValue("application/json",forHTTPHeaderField:"Content-Type")
-            request.httpBody = try JSONEncoder().encode(["action":action.rawValue,"request_id":UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()])
+            request.httpBody = try JSONEncoder().encode(["action":action,"request_id":UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()])
         }
-        return try await fetch(request,maxBytes:4_096)
+        return try await fetch(request,maxBytes:65_536)
     }
 
     private func fetch(_ request: URLRequest,maxBytes: Int) async throws -> Data {
