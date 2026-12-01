@@ -482,6 +482,9 @@ struct ChatScreen: View {
                         }
                         .padding(.horizontal,18)
                     }
+                    .accessibilityIdentifier("bolt-chat-transcript")
+                    .scrollBounceBehavior(.always, axes: .vertical)
+                    .scrollDismissesKeyboard(.interactively)
                     .onChange(of:state.entries.count) { _,_ in proxy.scrollTo("latest",anchor:.bottom) }
                 }
                 HStack {

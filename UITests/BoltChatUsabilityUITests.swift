@@ -2,6 +2,26 @@ import XCTest
 
 @MainActor
 final class BoltChatUsabilityUITests: XCTestCase {
+    func testSwipeDownDismissesChatKeyboardWithoutLosingDraft() {
+        let app = XCUIApplication()
+        app.launchArguments.append("--bolt-ephemeral-chat")
+        app.launch()
+        let composer = app.descendants(matching: .any)["bolt-question"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        composer.tap()
+        composer.typeText("My unfinished draft")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
+        let transcript = app.scrollViews["bolt-chat-transcript"]
+        XCTAssertTrue(transcript.waitForExistence(timeout: 8))
+        let origin = transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.18))
+        let destination = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.89))
+        origin.press(forDuration: 0.05, thenDragTo: destination)
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: keyboard)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 8), .completed)
+        XCTAssertEqual(composer.value as? String, "My unfinished draft")
+    }
+
     func testChatSurvivesRestartReopensAndExportsToFiles() {
         let app = XCUIApplication()
         app.launchEnvironment["BOLT_CHAT_TEST_NAMESPACE"] = UUID().uuidString
