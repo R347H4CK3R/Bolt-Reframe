@@ -937,6 +937,10 @@ private struct BoltToolbox: View {
                     NavigationLink { WindowsPeerScreen() } label: {
                         entry("Windows PC", "Check the connection and open supported apps.", "desktopcomputer", .blue)
                     }
+                    NavigationLink { BoltCrossDeviceInbox() } label: {
+                        entry("Phone inbox", "Exchange messages with Bolt on your other phone.", "bubble.left.and.bubble.right", .mint)
+                    }
+                    .accessibilityIdentifier("bolt-open-phone-inbox")
                 }
                 Section("Create and find") {
                     NavigationLink { BoltStudioHome() } label: {
