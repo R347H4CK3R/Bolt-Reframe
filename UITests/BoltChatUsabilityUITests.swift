@@ -55,6 +55,16 @@ final class BoltChatUsabilityUITests: XCTestCase {
         files.name = "Bolt-021-Files-Export"
         files.lifetime = .keepAlways
         add(files)
+        let destinationButton = save.exists && save.isHittable ? save : outside
+        XCTAssertTrue(destinationButton.isHittable, "The document picker must offer a destination action")
+        destinationButton.tap()
+        // Check the FileDocument export completion callback, not just picker presentation.
+        XCTAssertTrue(app.staticTexts["Chat saved to Files."].waitForExistence(timeout: 15),
+                      "iOS must confirm the document export completed")
+        let completion = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        completion.name = "Bolt-021-Files-Saved"
+        completion.lifetime = .keepAlways
+        add(completion)
     }
 
     func testStudioSeparatesDraftingFromStillImageTools() {
