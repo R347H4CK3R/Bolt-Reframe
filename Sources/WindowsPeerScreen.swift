@@ -137,7 +137,7 @@ struct WindowsPeerScreen: View {
                     SecureField("Private pairing key",text:$key)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                     Button("Save pairing") {save()}
-                        .disabled(host.isEmpty || key.isEmpty)
+                        .disabled(host.isEmpty || key.isEmpty || work != nil || pendingPairing != nil)
                 }
             }
             if !status.isEmpty {Section("Status") {Text(status)}}
@@ -234,6 +234,7 @@ struct WindowsPeerScreen: View {
     }
 
     private func save() {
+        guard pair == nil, work == nil, pendingPairing == nil else { return }
         do {
             let identity = try BoltPeerIdentity(host:host,key:key)
             try BoltPeerVault.save(identity)
