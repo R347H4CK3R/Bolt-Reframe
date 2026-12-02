@@ -1,0 +1,21 @@
+name: Public iPhone baseline compile
+on:
+  push:
+    branches: [qa/public-macos-smoke]
+    paths: [.github/workflows/public-macos-smoke.yml]
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Confirm Xcode and install XcodeGen
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+      - name: Compile public source without signing or model packaging
+        run: bash scripts/build-ipa.sh --compile-only
