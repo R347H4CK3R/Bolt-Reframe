@@ -39,3 +39,4 @@ swiftc -swift-version 6 -parse-as-library Sources/BoltSpaceFileStore.swift Tests
 python3 Tests/ReleaseChecks/test_chat_work_shortcut.py
 python3 Tests/ReleaseChecks/test_prefill_cancel_bridge.py "$PWD"
 bash -n Tests/ReleaseChecks/test_model_import_cold_launch.sh
+node Tests/ReleaseChecks/test_offline_progress_honesty.mjs Sources/OneKitApp.swift

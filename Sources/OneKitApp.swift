@@ -125,6 +125,17 @@ private struct Bubble: Identifiable {
     }
 }
 
+private enum BoltModelReplyPhase: Equatable {
+    case working, stopping
+
+    var label: String {
+        switch self {
+        case .working: "Loading or running the offline model…"
+        case .stopping: "Stopping… Waiting for the current model step."
+        }
+    }
+}
+
 @MainActor
 private final class ChatState: ObservableObject {
     @Published var entries: [Bubble] = [] { didSet { archiveEntries() } }
@@ -134,6 +145,7 @@ private final class ChatState: ObservableObject {
     @Published var hasModel = false
     @Published var modelName = "Local model"
     @Published var status = "Ready when you are."
+    @Published private(set) var modelReplyPhase: BoltModelReplyPhase?
     private var recent: [(String,String)] = []
     private var task: Task<Void,Never>?
     private var voiceOwnsPrompt = false
@@ -484,7 +496,8 @@ private final class ChatState: ObservableObject {
         if voiceFinished == nil { input = "" }
         entries.append(Bubble(mine:true,text:text))
         busy = true
-        status = "Working on your iPhone…"
+        modelReplyPhase = .working
+        status = BoltModelReplyPhase.working.label
         let context = recent
         let recall = savesHistory ? (history?.relevant(to: text, excluding: chatID) ?? []) : []
         let recallContext = temporarySession ? [] : Array((memories + recall).prefix(2))
@@ -492,6 +505,7 @@ private final class ChatState: ObservableObject {
         task = Task {
             var spokenReply: String?
             defer {
+                modelReplyPhase = nil
                 busy = false; task = nil; voiceOwnsPrompt = false
                 voiceFinished?(spokenReply)
             }
@@ -508,7 +522,10 @@ private final class ChatState: ObservableObject {
                 status = reply.embeddedToolCount.map { "On-device reply · \($0) bundled tools · \(reply.trace.count) used" }
                     ?? "On-device reply · \(reply.trace.count) tool calls"
             } catch is CancellationError { status = "Stopped." }
-            catch { status = error.localizedDescription }
+            catch {
+                if Task.isCancelled { status = "Stopped." }
+                else { status = error.localizedDescription }
+            }
         }
     }
     private struct CheckFixture: Decodable {
@@ -561,7 +578,14 @@ private final class ChatState: ObservableObject {
             catch {status=error.localizedDescription}
         }
     }
-    func cancel() { task?.cancel() }
+    func cancel() {
+        guard let task else { return }
+        if modelReplyPhase != nil {
+            modelReplyPhase = .stopping
+            status = BoltModelReplyPhase.stopping.label
+        }
+        task.cancel()
+    }
     func memoryWarning() {
         cancel()
         status = "iOS requested memory back. The model will reload on your next message."
@@ -657,7 +681,7 @@ struct ChatScreen: View {
                             ForEach(state.entries) { item in
                                 message(item)
                             }
-                            if state.busy { ProgressView("Generating on this iPhone").tint(accent) }
+                            if state.busy { ProgressView(state.modelReplyPhase?.label ?? "Generating on this iPhone").tint(accent) }
                             if let issue = state.historyIssue { Label(issue, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.orange) }
                             Color.clear.frame(height:1).id("latest")
                         }
@@ -1127,7 +1151,7 @@ struct ChatScreen: View {
             }
             .buttonStyle(.borderedProminent)
             .accessibilityLabel(state.busy ? "Stop generating" : "Send message")
-            .disabled(!state.busy && (voice.active || state.importing || (!state.hasModel && !state.canAnswerWithoutModel(mode:network.mode)) || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
+            .disabled(state.modelReplyPhase == .stopping || (!state.busy && (voice.active || state.importing || (!state.hasModel && !state.canAnswerWithoutModel(mode:network.mode)) || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)))
         }
         .padding(.horizontal,18)
         .padding(.bottom,8)
@@ -1296,8 +1320,8 @@ private struct BoltTemporaryChatScreen: View {
                     .scrollDismissesKeyboard(.interactively)
                     .onChange(of: state.entries.count) { _, _ in proxy.scrollTo("temporary-latest", anchor: .bottom) }
                 }
-                Text(state.hasModel || !state.entries.isEmpty ? state.status :
-                     "The local model is unavailable. Try a calculation, or install a model in regular chat.")
+                Text(state.modelReplyPhase?.label ?? (state.hasModel || !state.entries.isEmpty ? state.status :
+                     "The local model is unavailable. Try a calculation, or install a model in regular chat."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 HStack(alignment: .bottom) {
@@ -1308,6 +1332,7 @@ private struct BoltTemporaryChatScreen: View {
                         .accessibilityIdentifier("bolt-temporary-input")
                     if state.busy {
                         Button("Stop", action: state.cancel)
+                            .disabled(state.modelReplyPhase == .stopping)
                     } else {
                         Button {
                             composing = false
