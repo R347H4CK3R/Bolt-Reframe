@@ -3,10 +3,20 @@ import UserNotifications
 
 @MainActor
 struct BoltDailyReviewScreen: View {
+    @EnvironmentObject private var memory: BoltMemoryState
+    @EnvironmentObject private var network: BoltNetwork
     @AppStorage(BoltDailyReview.enabledKey) private var automatic = true
     @AppStorage(BoltDailyReviewNotification.alertKey) private var alerts = false
     @State private var review: BoltDailyReview.Report?
     @State private var rule = ""
+
+    private var automaticSchedule: Binding<Bool> {
+        Binding(get: { automatic }, set: { enabled in
+            guard enabled != automatic else { return }
+            automatic = enabled
+            memory.schedule(network.mode)
+        })
+    }
 
     var body: some View {
         List {
@@ -36,7 +46,7 @@ struct BoltDailyReviewScreen: View {
                 }
             }
             Section("Daily checks and alerts") {
-                Toggle("Check automatically once a day", isOn: $automatic)
+                Toggle("Check automatically once a day", isOn: automaticSchedule)
                     .accessibilityIdentifier("bolt-daily-enabled")
                 if alerts {
                     Button("Turn off review alerts", role: .destructive) { alerts = false; rule = "Review alerts are off." }
