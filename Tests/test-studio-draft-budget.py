@@ -12,6 +12,9 @@ native_match = re.search(r"int32_t ok_prompt_begin\([\s\S]*?limit\s*>\s*(\d+)\)"
 assert swift_match and native_match, "Expected studio draft or native cap call path missing"
 asked, limit = int(swift_match[1]), int(native_match[1])
 assert 0 < asked <= limit, f"studioDraft requests {asked} tokens; native bridge only accepts {limit}"
-ordinary = re.search(r"private func generate\([^\n]*maxTokens:\s*Int32\s*=\s*(\d+)", swift)
+# The Swift declaration may wrap across lines; inspect only its signature.
+generate = re.search(r"private\s+func\s+generate\(([\s\S]*?)\)\s*throws\s*->\s*String\s*\{", swift)
+assert generate, "Expected ordinary generation signature"
+ordinary = re.search(r"\bmaxTokens:\s*Int32\s*=\s*(\d+)\b", generate[1])
 assert ordinary and int(ordinary[1]) == 320, "Ordinary chat budget changed"
 print(f"PASS studioDraft request {asked} is within native maximum {limit}; ordinary remains 320")
