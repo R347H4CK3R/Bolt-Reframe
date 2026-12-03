@@ -1,0 +1,20 @@
+[
+  {
+    "id": "qwen3-4b-instruct-2507-q4-k-m",
+    "title": "Qwen3-4B-Instruct-2507",
+    "summary": "Unsloth’s stock 4-bit GGUF of Qwen’s instruction model. This card lists metadata only; the model file is not included here.",
+    "family": "qwen3",
+    "quantization": "Q4_K_M",
+    "license": "Apache-2.0",
+    "revision": "18727206c51467496bfba014368bd0a30e97f411",
+    "publisher": "unsloth",
+    "repository": "Qwen3-4B-Instruct-2507-GGUF",
+    "filename": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+    "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+    "byteCount": 2497281120,
+    "estimatedMemoryBytes": 4500000000,
+    "contextTokens": 2048,
+    "downloadURL": "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/18727206c51467496bfba014368bd0a30e97f411/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+    "licenseURL": "https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/1b4199c4f36b0cef378bfb12390c18780c18af4c/LICENSE"
+  }
+]

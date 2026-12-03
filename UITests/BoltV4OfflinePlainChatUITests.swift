@@ -21,7 +21,13 @@ final class BoltV4OfflinePlainChatUITests: XCTestCase {
         XCTAssertFalse(action.isEnabled, "Auto must not authorize the offline-only route.")
         // Toggle the real connection mode from the same menu and use the
         // ordinary composer, which must still invoke the calculator tool.
-        app.buttons["Switch to Offline"].tap()
+        let menuToggle = app.buttons["bolt-setup-connection-toggle"]
+        XCTAssertTrue(menuToggle.waitForExistence(timeout: 10))
+        XCTAssertTrue(menuToggle.isHittable)
+        menuToggle.tap()
+        let switched = app.buttons["bolt-connection-toggle"]
+        XCTAssertTrue(switched.waitForExistence(timeout: 10))
+        XCTAssertEqual(switched.label, "Switch to Auto")
         app.buttons["Send message"].tap()
         XCTAssertTrue(app.staticTexts["13"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.descendants(matching: .any)["bolt-offline-plain-transient"].exists)

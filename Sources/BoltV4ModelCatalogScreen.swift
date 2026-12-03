@@ -49,6 +49,26 @@ struct BoltV4CatalogPresentation {
 #if canImport(SwiftUI)
 import SwiftUI
 
+/// Uses only the build's local, reviewed JSON. Missing or invalid data is never fetched.
+struct BoltV4BundledModelCatalog: View {
+    private let catalog: BoltV4CatalogPresentation? = {
+        guard let url = Bundle.main.url(forResource: "reviewed-models", withExtension: "json"),
+              url.isFileURL,
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? BoltV4CatalogPresentation(bundledData: data)
+    }()
+
+    var body: some View {
+        if let catalog {
+            BoltV4ModelCatalogScreen(catalog: catalog)
+        } else {
+            ContentUnavailableView("Catalog unavailable", systemImage: "cpu",
+                                   description: Text("The bundled model catalog is missing or invalid."))
+                .navigationTitle("Models")
+        }
+    }
+}
+
 /// Read-only presentation. The host may embed this in its existing navigation.
 struct BoltV4ModelCatalogScreen: View {
     let catalog: BoltV4CatalogPresentation
@@ -72,6 +92,7 @@ struct BoltV4ModelCatalogScreen: View {
                                     .font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
+                        .accessibilityIdentifier("bolt-v4-model-\(entry.id)")
                     }
                 }
             } header: {
@@ -90,8 +111,17 @@ struct BoltV4ModelCatalogScreen: View {
                 Text(verbatim: entry.summary)
                 LabeledContent("Publisher", value: entry.publisher)
                 LabeledContent("Quantization", value: entry.quantization.rawValue)
-                LabeledContent("Catalog context limit", value: entry.contextTokens.formatted())
-                LabeledContent("File size", value: BoltV4CatalogPresentation.size(entry.byteCount))
+                LabeledContent("Catalog planning context", value: entry.contextTokens.formatted())
+                LabeledContent("License", value: entry.license.rawValue)
+                    .accessibilityIdentifier("bolt-v4-model-license")
+                LabeledContent("File size") {
+                    Text("\(entry.byteCount.formatted()) bytes")
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("bolt-v4-model-stock-size")
+                Text("Nothing is downloaded from this screen. Any future download requires your explicit approval for the exact file and publisher before a network request.")
+                    .font(.footnote)
+                    .accessibilityIdentifier("bolt-v4-model-read-only-consent")
             }
             Section {
                 LabeledContent("Temporary storage required",
@@ -103,11 +133,10 @@ struct BoltV4ModelCatalogScreen: View {
             } header: {
                 Text("Device estimates")
             } footer: {
-                Text("Device inference is not verified here. Meeting the estimates does not guarantee that the model will run.")
+                Text("Device inference is not verified here. The memory and context figures are conservative planning values, not measurements on your device. Meeting the estimates does not guarantee the model will run.")
             }
-            Section("License and file identity") {
-                LabeledContent("License", value: entry.license.rawValue)
-                LabeledContent("Pinned notice") {
+            Section("Pinned notice and file identity") {
+                LabeledContent("Qwen license notice") {
                     Text(verbatim: entry.licenseURL.absoluteString).textSelection(.enabled)
                 }
                 LabeledContent("File", value: entry.filename)

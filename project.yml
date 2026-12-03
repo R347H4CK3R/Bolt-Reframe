@@ -26,6 +26,8 @@ targets:
         buildPhase: resources
       - path: ModelPack/packing-plan.json
         buildPhase: resources
+      - path: ModelPack/reviewed-models.json
+        buildPhase: resources
       - path: ModelPack/Qwen-APACHE-2.0.txt
         buildPhase: resources
       - path: ModelPack/NOTICE.txt

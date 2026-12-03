@@ -52,6 +52,7 @@ jobs:
           cd build/v4-model-free
           test -f Bolt-v4.ipa
           shasum -a 256 -c Bolt-v4.ipa.sha256
+          unzip -p Bolt-v4.ipa Payload/Bolt.app/reviewed-models.json | cmp - ../../ModelPack/reviewed-models.json
           printf 'Model-free native package bytes: '
           wc -c < Bolt-v4.ipa
       - name: Run welcome and privacy tests on an iOS 26 or newer Simulator
@@ -86,4 +87,5 @@ jobs:
             -only-testing:BoltConnectedUITests/BoltV4WelcomeUITests \
             -only-testing:BoltConnectedUITests/BoltTemporaryChatUITests \
             -only-testing:BoltConnectedUITests/BoltV4OfflinePlainChatUITests \
+            -only-testing:BoltConnectedUITests/BoltV4ModelCatalogUITests \
             CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test

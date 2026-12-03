@@ -959,6 +959,7 @@ struct ChatScreen: View {
                        systemImage:network.mode == .auto ? "wifi.slash" : "wifi") {
                     network.set(network.mode == .auto ? .offline : .auto)
                 }
+                .accessibilityIdentifier("bolt-setup-connection-toggle")
                 Button("Offline plain chat for this message", systemImage: "text.bubble") {
                     confirmOfflinePlainText = true
                 }
@@ -1674,6 +1675,14 @@ private struct BoltV3Settings: View {
                     }
                     .accessibilityIdentifier("bolt-v3-setting-\(item.id)")
                 }
+            }
+            Section("Offline AI") {
+                NavigationLink {
+                    BoltV4BundledModelCatalog()
+                } label: {
+                    Label("Models", systemImage: "cpu")
+                }
+                .accessibilityIdentifier("bolt-v4-settings-models")
             }
         }
         .navigationTitle("Settings")
