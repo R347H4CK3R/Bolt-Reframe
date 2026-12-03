@@ -28,3 +28,11 @@ swiftc -swift-version 6 -parse-as-library Sources/BoltSpaceFileStore.swift Tests
 "$stage/space"
 swiftc -swift-version 6 -parse-as-library Sources/BoltUpdateCatalog.swift Tests/ReleaseChecks/BoltUpdateCatalogChecks.swift -o "$stage/updates"
 "$stage/updates"
+python3 Tests/ReleaseChecks/test_work_mode_wiring.py
+python3 Tests/ReleaseChecks/test_space_office_recovery_wiring.py
+python3 Tests/test-studio-draft-budget.py
+swiftc -swift-version 6 -parse-as-library Sources/BoltWorkDraftStore.swift Tests/ReleaseChecks/BoltWorkDraftStoreChecks.swift -o "$stage/work"
+"$stage/work"
+python3 Tests/ReleaseChecks/make_space_office_fixture.py "$stage/BoltOfficeFixture.docx"
+swiftc -swift-version 6 -parse-as-library Sources/BoltSpaceFileStore.swift Tests/ReleaseChecks/BoltSpaceOfficeRecoveryChecks.swift -o "$stage/office"
+"$stage/office" "$stage/BoltOfficeFixture.docx"

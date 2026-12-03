@@ -1,7 +1,11 @@
 import Foundation
 
 enum BoltSpaceFileKind: String, Sendable, Hashable {
-    case text, images, pdf, sheets, sites
+    case text, images, pdf, sheets, sites, officeDocument, officeSpreadsheet, officePresentation
+
+    var isOfficeDocument: Bool {
+        self == .officeDocument || self == .officeSpreadsheet || self == .officePresentation
+    }
 
     static func forName(_ name: String) -> Self? {
         switch (name as NSString).pathExtension.lowercased() {
@@ -10,20 +14,24 @@ enum BoltSpaceFileKind: String, Sendable, Hashable {
         case "pdf": .pdf
         case "csv", "tsv": .sheets
         case "webloc": .sites
+        case "docx", "pages": .officeDocument
+        case "xlsx", "numbers": .officeSpreadsheet
+        case "pptx", "key": .officePresentation
         default: nil
         }
     }
 }
 
 enum BoltSpaceFileError: LocalizedError {
-    case unsupported, unsafe, tooLarge, libraryFull, invalidPDF, invalidBookmark
+    case unsupported, unsafe, tooLarge, libraryFull, invalidPDF, invalidOffice, invalidBookmark
     var errorDescription: String? {
         switch self {
-        case .unsupported: "Space supports text, images, PDFs, CSV/TSV, and saved web links."
+        case .unsupported: "Space supports text, images, PDFs, CSV/TSV, common Office/iWork files, and saved web links."
         case .unsafe: "Space could not read this as a regular local file."
         case .tooLarge: "That file exceeds the Space import limit."
         case .libraryFull: "Space storage is full. No items were replaced."
         case .invalidPDF: "This file does not appear to be a PDF."
+        case .invalidOffice: "Space could not identify that as a supported packaged Office or iWork file."
         case .invalidBookmark: "This is not a saved HTTP or HTTPS web link."
         }
     }
@@ -45,6 +53,13 @@ struct BoltSpaceFileStore: Sendable {
     var itemLimit = 128
     private let chunk = 128 * 1024
     private let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .creationDateKey]
+
+    private final class MutationGate: @unchecked Sendable {
+        let lock = NSLock()
+        // Every reference is made under lock. The folder is recovered at most once per process.
+        var recoveredFolders: Set<String> = []
+    }
+    private static let mutations = MutationGate()
 
     static func device() throws -> Self {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
@@ -82,10 +97,39 @@ struct BoltSpaceFileStore: Sendable {
     }
 
     func remove(_ file: BoltSpaceImportedFile) throws {
-        try FileManager.default.removeItem(at: localURL(file))
+        try Self.mutations.lock.withLock {
+            try FileManager.default.removeItem(at: localURL(file))
+        }
     }
 
     func importFile(_ source: URL) throws -> BoltSpaceImportedFile {
+        try Self.mutations.lock.withLock {
+            try recoverInterruptedImports()
+            return try importFileLocked(source)
+        }
+    }
+
+    // Called only within the mutation gate; read-only records() does not take that gate.
+    private func recoverInterruptedImports() throws {
+        let key = folder.standardizedFileURL.path
+        guard !Self.mutations.recoveredFolders.contains(key) else { return }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: folder.path) {
+            try requireFolder()
+            for child in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys)) {
+                let name = child.lastPathComponent
+                guard name.hasPrefix(".incoming-") else { continue }
+                let suffix = String(name.dropFirst(".incoming-".count))
+                guard let uuid = UUID(uuidString: suffix), uuid.uuidString == suffix else { continue }
+                guard let values = try? child.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                      values.isRegularFile == true, values.isSymbolicLink == false else { continue }
+                try fm.removeItem(at: child)
+            }
+        }
+        Self.mutations.recoveredFolders.insert(key)
+    }
+
+    private func importFileLocked(_ source: URL) throws -> BoltSpaceImportedFile {
         guard source.isFileURL, let kind = BoltSpaceFileKind.forName(source.lastPathComponent) else {
             throw BoltSpaceFileError.unsupported
         }
@@ -122,6 +166,9 @@ struct BoltSpaceFileStore: Sendable {
         }
         try dst.close()
         if kind == .pdf && prefix != Data("%PDF-".utf8) { throw BoltSpaceFileError.invalidPDF }
+        if kind.isOfficeDocument && prefix.prefix(4) != Data([0x50, 0x4b, 0x03, 0x04]) {
+            throw BoltSpaceFileError.invalidOffice
+        }
         if kind == .sites { _ = try Self.bookmarkText(at: stage) }
         try fm.moveItem(at: stage, to: finalURL)
         let date = (try? finalURL.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast

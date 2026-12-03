@@ -20,10 +20,12 @@ struct BoltApp: App {
     @StateObject private var memory = BoltMemoryState()
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab: BoltTab = .assistant
+    @State private var workDraft = BoltTaskDraft()
+    @State private var hasLoadedWorkDraft = false
 
     @State private var showRootDesk = false
     @AppStorage("bolt.appearance.scheme") private var appearance = BoltV3AppearanceChoice.dark
-    private enum BoltTab: Hashable { case home, assistant, toolbox }
+    private enum BoltTab: Hashable { case home, assistant, work, toolbox }
 
     init() {
         BoltTemporaryWorkspace.discardInterruptedTurns()
@@ -37,6 +39,8 @@ struct BoltApp: App {
                     .tabItem { Label("Home", systemImage: "house") }.tag(BoltTab.home)
                 ChatScreen(openWorkspace: { showRootDesk = true })
                     .tabItem { Label("Bolt", systemImage: "bolt.fill") }.tag(BoltTab.assistant)
+                BoltWorkScreen(draft: $workDraft, didLoad: $hasLoadedWorkDraft, openChat: { tab = .assistant })
+                    .tabItem { Label("Work", systemImage: "briefcase") }.tag(BoltTab.work)
                 BoltToolbox(openChat: { tab = .assistant })
                     .tabItem { Label("More", systemImage: "square.grid.2x2.fill") }.tag(BoltTab.toolbox)
             }

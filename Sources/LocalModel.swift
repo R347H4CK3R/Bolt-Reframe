@@ -91,7 +91,7 @@ actor LocalModel {
     func studioDraft(_ request: BoltStudioDraft, file: URL) throws -> String {
         try Task.checkCancellation()
         let native = try load(file)
-        let response = try generate(request.prompt, using: native, grammar: nil, maxTokens: 512)
+        let response = try generate(request.prompt, using: native, grammar: nil, maxTokens: 480)
         guard !response.isEmpty else { throw OneKitError.message("The local model returned an empty draft.") }
         return response
     }

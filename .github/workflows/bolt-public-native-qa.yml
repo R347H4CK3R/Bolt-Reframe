@@ -70,7 +70,26 @@ jobs:
             -only-testing:BoltConnectedUITests/BoltReferenceWorkComposerUITests \
             -only-testing:BoltConnectedUITests/BoltSpaceLibraryUITests \
             -only-testing:BoltConnectedUITests/BoltProjectsPersistenceUITests \
+            -only-testing:BoltConnectedUITests/BoltSeparateWorkModeUITests \
             CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test
+      - name: Verify read-only Office rendering with a private synthetic DOCX
+        shell: bash
+        run: |
+          set -euo pipefail
+          udid="$(head -n 1 build/simulator-device.txt)"
+          data="$(xcrun simctl get_app_container "$udid" com.nickel.boltreframe data)"
+          test -n "$data"
+          folder="$data/Library/Application Support/BoltSpaceLocalFiles"
+          mkdir -p "$folder"
+          python3 Tests/ReleaseChecks/make_space_office_fixture.py "$folder/923A29D0-277D-42D4-BBD5-5BAE8BD1FEAC--BoltOfficeFixture.docx"
+          export TEST_RUNNER_BOLT_RUN_OFFICE_FIXTURE=1
+          xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/sim-derived" \
+            -resultBundlePath "$PWD/build/OfficePreviewTests.xcresult" -parallel-testing-enabled NO \
+            -only-testing:BoltConnectedUITests/BoltSpaceOfficePreviewUITests \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test-without-building \
+            | tee build/office-fixture-tests.log
+          grep -E "testReadOnlyOfficePreviewDisplaysNativeFixtureOffline.*passed" build/office-fixture-tests.log
       - name: Construct a strictly bounded unsigned QA archive
         if: github.event_name == 'push' || inputs.retain_small_qa_archive
         shell: bash

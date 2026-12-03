@@ -3,10 +3,12 @@ import UIKit
 import UniformTypeIdentifiers
 import ImageIO
 import PDFKit
+import QuickLook
 
 private enum BoltSpaceType: String, CaseIterable, Identifiable, Hashable {
     case all = "All", notes = "Notes", imported = "Text files", recent = "Recent imports"
     case documents = "PDFs", images = "Images", sheets = "CSV/TSV", sites = "Web links"
+    case officeDocuments = "Documents", officeSheets = "Spreadsheets", officeSlides = "Slides"
 
     var id: Self { self }
     var icon: String {
@@ -19,6 +21,9 @@ private enum BoltSpaceType: String, CaseIterable, Identifiable, Hashable {
         case .images: "photo"
         case .sheets: "tablecells"
         case .sites: "link"
+        case .officeDocuments: "doc.text"
+        case .officeSheets: "tablecells"
+        case .officeSlides: "rectangle.on.rectangle"
         }
     }
 
@@ -29,6 +34,9 @@ private enum BoltSpaceType: String, CaseIterable, Identifiable, Hashable {
         case .images: self = .images
         case .sheets: self = .sheets
         case .sites: self = .sites
+        case .officeDocument: self = .officeDocuments
+        case .officeSpreadsheet: self = .officeSheets
+        case .officePresentation: self = .officeSlides
         }
     }
 }
@@ -60,7 +68,7 @@ struct BoltSpaceScreen: View {
     @State private var importStatus: String?
     @State private var pendingRemoval: BoltSpaceImportedFile?
 
-    private static let importTypes: [UTType] = ["txt","md","pdf","png","jpg","jpeg","heic","heif","gif","csv","tsv","webloc"]
+    private static let importTypes: [UTType] = ["txt","md","pdf","png","jpg","jpeg","heic","heif","gif","csv","tsv","webloc","docx","xlsx","pptx","pages","numbers","key"]
         .compactMap { UTType(filenameExtension: $0) }
 
     private var visibleEntries: [BoltSpaceEntry] {
@@ -104,7 +112,7 @@ struct BoltSpaceScreen: View {
                 } else if let importStatus {
                     Text(importStatus).accessibilityIdentifier("bolt-space-import-status")
                 }
-                Text("Space keeps private copies of up to 16 MB each. It previews Desk notes, text, PDFs, images, CSV/TSV and saved web links. Export Pages or slides as PDFs first. These previews don’t edit live documents or open websites.")
+                Text("Space keeps private copies up to 16 MiB each. It previews notes, text, PDFs, images, CSV/TSV, saved link text and supported Office/iWork files. If a format isn’t previewable on this iPhone, export it as PDF. These previews don’t edit documents or open their links.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Divider()
                 Text("On this iPhone").font(.headline).accessibilityAddTraits(.isHeader)
@@ -239,11 +247,30 @@ private struct BoltSpacePreview: View {
     let entry: BoltSpaceEntry
     @State private var content: String?
     @State private var image: UIImage?
+    @State private var officeURL: URL?
     @State private var readFailed = false
     @State private var page = 0
     @State private var pageCount = 0
 
     var body: some View {
+        Group {
+            if let officeURL {
+                VStack(spacing: 4) {
+                    Text("Read-only preview. Document links won’t open.")
+                        .font(.footnote)
+                        .accessibilityIdentifier("bolt-space-office-ready")
+                    BoltReadOnlyOfficePreview(url: officeURL)
+                }
+            } else {
+                standardPreview
+            }
+        }
+        .navigationTitle(entry.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: page) { load() }
+    }
+
+    private var standardPreview: some View {
         ScrollView {
             if let bodyText = content {
                 Text(verbatim: bodyText)
@@ -270,9 +297,6 @@ private struct BoltSpacePreview: View {
                 ProgressView().padding()
             }
         }
-        .navigationTitle(entry.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: page) { load() }
     }
 
     private func load() {
@@ -295,6 +319,9 @@ private struct BoltSpacePreview: View {
                             kCGImageSourceThumbnailMaxPixelSize: 1600
                           ] as CFDictionary) else { throw BoltSpaceFileError.unsafe }
                     image = UIImage(cgImage: thumb)
+                case .officeDocument, .officeSpreadsheet, .officePresentation:
+                    guard QLPreviewController.canPreview(url as NSURL) else { throw BoltSpaceFileError.invalidOffice }
+                    officeURL = url
                 case .pdf:
                     guard let doc = PDFDocument(url: url), !doc.isLocked,
                           let pdfPage = doc.page(at: page) else { throw BoltSpaceFileError.invalidPDF }
@@ -305,6 +332,6 @@ private struct BoltSpacePreview: View {
                 content = try entry.text()
             }
             readFailed = false
-        } catch { image = nil; readFailed = true }
+        } catch { image = nil; officeURL = nil; readFailed = true }
     }
 }
