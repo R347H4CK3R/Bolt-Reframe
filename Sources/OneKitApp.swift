@@ -149,6 +149,9 @@ private final class ChatState: ObservableObject {
     private var recent: [(String,String)] = []
     private var task: Task<Void,Never>?
     private var voiceOwnsPrompt = false
+    @Published private(set) var plainTextDraft: String?
+    private var plainDraftGate = BoltRegularDraftGate()
+    private var plainDraftTurn: BoltRegularDraftGate.Turn?
     private let model = LocalModel.shared
 
     private var history: BoltChatHistory?
@@ -528,6 +531,72 @@ private final class ChatState: ObservableObject {
             }
         }
     }
+    func sendOfflinePlainText(through network: BoltNetwork) {
+        let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !temporarySession, network.mode == .offline, !busy, !importing, !question.isEmpty else { return }
+        guard hasModel else { status = "Import an offline model to use plain chat."; return }
+        guard question.utf8.count <= BoltRegularTextOnlyPolicy.maximumInputBytes else {
+            status = "Offline plain chat accepts up to 850 UTF-8 bytes."
+            return
+        }
+        guard let turn = plainDraftGate.begin(.regularTextNoTools) else { return }
+        plainDraftTurn = turn
+        plainTextDraft = nil
+        let generation = network.generation
+        let pipe = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let continuation = pipe.continuation
+        let stream = pipe.stream
+        input = ""
+        entries.append(Bubble(mine:true,text:question))
+        busy = true
+        modelReplyPhase = .working
+        status = "Generating offline plain chat…"
+        task = Task {
+            let consumer = Task { [weak self, weak network] in
+                for await partial in stream {
+                    guard !Task.isCancelled, let self, let network,
+                          network.mode == .offline, network.generation == generation else { break }
+                    if self.plainDraftGate.accept(partial, for: turn) {
+                        self.plainTextDraft = self.plainDraftGate.text
+                    }
+                }
+            }
+            defer {
+                continuation.finish()
+                consumer.cancel()
+                clearPlainDraft(turn)
+                modelReplyPhase = nil
+                busy = false
+                task = nil
+            }
+            do {
+                guard let active = try Storage.activeModel() else { throw OneKitError.message("Model not available.") }
+                let reply = try await model.answerRegularTextOnly(question, file: active) { partial in
+                    continuation.yield(partial)
+                }
+                try Task.checkCancellation()
+                guard network.mode == .offline, network.generation == generation,
+                      plainDraftGate.retire(turn) else { throw CancellationError() }
+                plainDraftTurn = nil
+                plainTextDraft = nil
+                entries.append(Bubble(mine:false,text:reply.text, origin:.local))
+                status = "Offline plain reply · no tools or memory used"
+            } catch is CancellationError { status = "Stopped." }
+            catch { status = Task.isCancelled ? "Stopped." : error.localizedDescription }
+        }
+    }
+
+    func cancelPlainTextTurn() {
+        if plainDraftTurn != nil { cancel() }
+    }
+
+    private func clearPlainDraft(_ turn: BoltRegularDraftGate.Turn) {
+        guard plainDraftTurn == turn else { return }
+        plainDraftGate.retire(turn)
+        plainDraftTurn = nil
+        plainTextDraft = nil
+    }
+
     private struct CheckFixture: Decodable {
         let tool:String
         let args:[String:String]
@@ -580,6 +649,7 @@ private final class ChatState: ObservableObject {
     }
     func cancel() {
         guard let task else { return }
+        if let turn = plainDraftTurn { clearPlainDraft(turn) }
         if modelReplyPhase != nil {
             modelReplyPhase = .stopping
             status = BoltModelReplyPhase.stopping.label
@@ -644,6 +714,7 @@ struct ChatScreen: View {
     @FocusState private var composing: Bool
     @State private var showChatHistory = false
     @State private var showTemporaryChat = false
+    @State private var confirmOfflinePlainText = false
     private enum WorkRoute: Hashable { case projects, plugins }
     @State private var workRoute: WorkRoute?
     private struct ActionPresentation: Identifiable {
@@ -679,26 +750,44 @@ struct ChatScreen: View {
                         .accessibilityIdentifier("bolt-v4-local-inference")
                 }
                 secondaryChatActions
-                banner
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment:.leading,spacing:15) {
-                            if state.entries.isEmpty {
-                                intro
+                GeometryReader { viewport in
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 15) {
+                                // Status can grow with Dynamic Type; it belongs inside the
+                                // scroller instead of reducing the transcript's viewport.
+                                banner
+                                if state.entries.isEmpty {
+                                    intro
+                                }
+                                ForEach(state.entries) { item in
+                                    message(item)
+                                }
+                                if let partial = state.plainTextDraft {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("Offline reply in progress").font(.caption)
+                                        Text(partial).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(12)
+                                    .background(BoltV4Palette.surface, in: RoundedRectangle(cornerRadius: 12))
+                                    .accessibilityIdentifier("bolt-offline-plain-transient")
+                                }
+                                if state.busy { ProgressView(state.modelReplyPhase?.label ?? "Generating on this iPhone").tint(accent) }
+                                if let issue = state.historyIssue { Label(issue, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.orange) }
+                                Color.clear.frame(height: 1).id("latest")
                             }
-                            ForEach(state.entries) { item in
-                                message(item)
-                            }
-                            if state.busy { ProgressView(state.modelReplyPhase?.label ?? "Generating on this iPhone").tint(accent) }
-                            if let issue = state.historyIssue { Label(issue, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.orange) }
-                            Color.clear.frame(height:1).id("latest")
+                            .frame(width: max(0, viewport.size.width - 36), alignment: .leading)
+                            .frame(width: viewport.size.width)
                         }
-                        .padding(.horizontal,18)
+                        .accessibilityIdentifier("bolt-chat-transcript")
+                        .scrollBounceBehavior(.always, axes: .vertical)
+                        .scrollDismissesKeyboard(.interactively)
+                        .onChange(of: state.entries.count) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
+                        .onChange(of:state.plainTextDraft != nil) { _, visible in
+                            if visible { proxy.scrollTo("latest", anchor: .bottom) }
+                        }
                     }
-                    .accessibilityIdentifier("bolt-chat-transcript")
-                    .scrollBounceBehavior(.always, axes: .vertical)
-                    .scrollDismissesKeyboard(.interactively)
-                    .onChange(of:state.entries.count) { _,_ in proxy.scrollTo("latest",anchor:.bottom) }
                 }
                 HStack {
                     Text(voice.status).font(.caption).foregroundStyle(.secondary)
@@ -787,6 +876,16 @@ struct ChatScreen: View {
         }
         .sheet(isPresented: $showChatHistory) { historySheet }
         .sheet(isPresented: $showTemporaryChat) { BoltTemporaryChatScreen() }
+        .confirmationDialog("Send one offline plain chat message?", isPresented: $confirmOfflinePlainText, titleVisibility: .visible) {
+            Button("Send this message as offline plain chat") {
+                guard !voice.active, voiceScene == .active, voiceScreenVisible else { return }
+                composing = false
+                state.sendOfflinePlainText(through: network)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Uses only this question and the local model. No tools, saved memory, earlier messages, or internet. Partial text isn’t saved. The question and final reply follow your regular chat history setting.")
+        }
         .sheet(isPresented:$showTools) { toolsSheet }
         .sheet(isPresented:$showDesk) { DeskScreen(showsClose: true) }
         .sheet(isPresented:$showRecipes) { RecipeScreen() }
@@ -822,9 +921,13 @@ struct ChatScreen: View {
             }
         }
         .onAppear { voiceScreenVisible = true; state.refresh() }
-        .onDisappear { voiceScreenVisible = false; voice.stop(); state.cancelVoiceTurn() }
+        .onDisappear {
+            voiceScreenVisible = false; voice.stop(); state.cancelVoiceTurn(); state.cancelPlainTextTurn()
+            confirmOfflinePlainText = false
+        }
+        .onChange(of:network.generation) { _,_ in state.cancelPlainTextTurn() }
         .onChange(of:voiceScene) { _, scene in
-            if scene == .background { voice.stop(); state.cancelVoiceTurn() }
+            if scene == .background { voice.stop(); state.cancelVoiceTurn(); state.cancelPlainTextTurn() }
             else if scene == .inactive { voice.becameInactive() }
         }
         .onChange(of:voice.active) { _, enabled in if !enabled { state.cancelVoiceTurn() } }
@@ -856,6 +959,12 @@ struct ChatScreen: View {
                        systemImage:network.mode == .auto ? "wifi.slash" : "wifi") {
                     network.set(network.mode == .auto ? .offline : .auto)
                 }
+                Button("Offline plain chat for this message", systemImage: "text.bubble") {
+                    confirmOfflinePlainText = true
+                }
+                .accessibilityIdentifier("bolt-offline-plain-choice")
+                .disabled(network.mode != .offline || state.busy || state.importing || voice.active || !state.hasModel
+                          || state.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Import model",systemImage:"cpu") { openPicker(true) }
                 Button("Import text files",systemImage:"doc.on.doc") { openPicker(false) }
                 Button("Add sample file",systemImage:"folder.badge.plus",action:state.sample)
@@ -970,7 +1079,12 @@ struct ChatScreen: View {
                            startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 26)
         )
-        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.white.opacity(0.10)) }
+        .overlay {
+            RoundedRectangle(cornerRadius: 26)
+                .strokeBorder(.white.opacity(0.10))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private var workComposerBar: some View {

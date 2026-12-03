@@ -11,7 +11,7 @@ assert '.accessibilityLabel(Text(suggestion.title + ", " + suggestion.detail))' 
 assert '.accessibilityIdentifier("bolt-v4-suggestion-" + suggestion.id)' in ui
 assert '.contentShape(Rectangle())' in ui
 assert '.accessibilityIdentifier("bolt-chat-transcript")' in app
-assert 'app.scrollViews["bolt-chat-transcript"]' in test and 'transcript.swipeUp()' in test
+assert 'app.scrollViews["bolt-chat-transcript"]' in test and 'transcript.coordinate(withNormalizedOffset:' in test and 'thenDragTo: end' in test
 assert 'app.buttons["bolt-v4-suggestion-research"]' in test and 'research.tap()' in test
 assert 'XCTAssertEqual(composer.value as? String, draft)' in test
 assert 'Selecting a suggestion must not send it' in test and 'bolt-temporary-input' in test

@@ -1,7 +1,7 @@
 name: Bolt v4 native verification
 on:
   push:
-    branches: [qa/bolt-v4-public-native]
+    branches: [qa/bolt-v4-integrated-native]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   native:
-    if: github.ref == 'refs/heads/qa/bolt-v4-public-native'
+    if: github.ref == 'refs/heads/qa/bolt-v4-integrated-native'
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -40,8 +40,20 @@ jobs:
           trap 'rm -rf "$scratch"' EXIT
           swiftc -swift-version 6 -parse-as-library Sources/BoltModelCatalogPolicy.swift Tests/ModelCatalogPolicyChecks.swift -o "$scratch/catalog"
           "$scratch/catalog"
-      - name: Compile the unsigned ARM64 device app without a model
-        run: bash scripts/build-ipa.sh --compile-only
+          python3 -m unittest discover -s Tests -p 'test*.py'
+          swiftc -swift-version 6 -parse-as-library Sources/BoltModelCatalogPolicy.swift Sources/BoltV4ModelCatalogScreen.swift Tests/BoltV4CatalogPresentationChecks.swift -o "$scratch/presentation"
+          "$scratch/presentation"
+      - name: Package and verify the unsigned ARM64 device IPA without a model
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 Tests/ReleaseChecks/test_bolt_v4_package_modes.py
+          bash scripts/build-ipa.sh --model-free
+          cd build/v4-model-free
+          test -f Bolt-v4.ipa
+          shasum -a 256 -c Bolt-v4.ipa.sha256
+          printf 'Model-free native package bytes: '
+          wc -c < Bolt-v4.ipa
       - name: Run welcome and privacy tests on an iOS 26 or newer Simulator
         shell: bash
         run: |
@@ -73,4 +85,5 @@ jobs:
             -resultBundlePath "$PWD/build/V4SimulatorTests.xcresult" -parallel-testing-enabled NO \
             -only-testing:BoltConnectedUITests/BoltV4WelcomeUITests \
             -only-testing:BoltConnectedUITests/BoltTemporaryChatUITests \
+            -only-testing:BoltConnectedUITests/BoltV4OfflinePlainChatUITests \
             CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test

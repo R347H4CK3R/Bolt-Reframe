@@ -2,8 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode="${1:---full}"
-if (( $# > 1 )) || [[ "$mode" != "--full" && "$mode" != "--compile-only" ]]; then
-  echo "Usage: $0 [--compile-only|--full]" >&2
+if (( $# > 1 )) || [[ "$mode" != "--full" && "$mode" != "--compile-only" && "$mode" != "--model-free" ]]; then
+  echo "Usage: $0 [--compile-only|--model-free|--full]" >&2
   exit 64
 fi
 if [[ "$(uname -s)" != "Darwin" ]] || ! command -v xcodebuild >/dev/null || ! xcrun --sdk iphoneos --show-sdk-path >/dev/null; then
@@ -42,6 +42,10 @@ test ! -f "$app/BoltCore.gguf"
 { xcodebuild -version; lipo -archs "$app/Bolt"; shasum -a 256 "$app/Bolt"; echo "ARM64 executable verified; compile-only output does not include model weights."; } > build/native-compile.txt
 if [[ "$mode" == "--compile-only" ]]; then
   cat build/native-compile.txt
+  exit 0
+fi
+if [[ "$mode" == "--model-free" ]]; then
+  ./scripts/package-model-free-public-qa.sh --candidate
   exit 0
 fi
 ./scripts/prepare-bundled-model.sh
