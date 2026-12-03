@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum BoltSpaceType: String, CaseIterable, Identifiable {
+private enum BoltSpaceType: String, CaseIterable, Identifiable, Hashable {
     case all = "All"
     case notes = "Notes"
     case imported = "Text files"
@@ -15,7 +15,7 @@ private enum BoltSpaceType: String, CaseIterable, Identifiable {
     }
 }
 
-private struct BoltSpaceEntry: Identifiable {
+private struct BoltSpaceEntry: Identifiable, Hashable {
     let kind: BoltSpaceType
     let name: String
     var id: String { kind.rawValue + ":" + name }
@@ -34,6 +34,7 @@ struct BoltSpaceScreen: View {
     @State private var selectedType: BoltSpaceType = .all
     @State private var query = ""
     @State private var showsGrid = false
+    @State private var selectedPreview: BoltSpaceEntry?
     @State private var loadIssue = false
 
     private var visibleEntries: [BoltSpaceEntry] {
@@ -87,6 +88,7 @@ struct BoltSpaceScreen: View {
         }
         .navigationTitle("Space")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $selectedPreview) { BoltSpacePreview(entry: $0) }
         .searchable(text: $query, prompt: "Search local items")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -103,8 +105,8 @@ struct BoltSpaceScreen: View {
     }
 
     private func previewLink(_ entry: BoltSpaceEntry) -> some View {
-        NavigationLink {
-            BoltSpacePreview(entry: entry)
+        Button {
+            selectedPreview = entry
         } label: {
             Label {
                 VStack(alignment: .leading, spacing: 4) {
@@ -117,6 +119,7 @@ struct BoltSpaceScreen: View {
                 Image(systemName: entry.kind.icon)
             }
         }
+        .buttonStyle(.borderless)
         .accessibilityIdentifier("bolt-space-item-\(entry.id)")
     }
 

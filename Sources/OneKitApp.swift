@@ -1323,6 +1323,7 @@ private struct BoltTemporaryChatScreen: View {
 private struct BoltToolbox: View {
     let openChat: () -> Void
     @State private var showToolFinder = false
+    @State private var selectedCatalogID: String?
     var body: some View {
         NavigationStack {
             List {
@@ -1338,7 +1339,13 @@ private struct BoltToolbox: View {
                     }
                     .padding(.vertical, 7)
                 }
-                BoltV3ReferenceHub(openChat: openChat, openTools: { showToolFinder = true })
+                BoltV3ReferenceHub { item in
+                    switch item.route {
+                    case .chat: openChat()
+                    case .tools: showToolFinder = true
+                    default: selectedCatalogID = item.id
+                    }
+                }
                 Section("Connect a device") {
                     NavigationLink { WindowsPeerScreen() } label: {
                         entry("Windows PC", "Check the connection and open supported apps.", "desktopcomputer", .blue)
@@ -1379,6 +1386,11 @@ private struct BoltToolbox: View {
                 }
             }
             .navigationTitle("More")
+            .navigationDestination(item: $selectedCatalogID) { id in
+                if let item = BoltV3Catalog.work.first(where: { $0.id == id }) {
+                    BoltV3RouteDestination(item: item)
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
@@ -1412,8 +1424,7 @@ private struct BoltToolbox: View {
 }
 
 private struct BoltV3ReferenceHub: View {
-    let openChat: () -> Void
-    let openTools: () -> Void
+    let select: (BoltV3Catalog) -> Void
     @State private var query = ""
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -1428,7 +1439,7 @@ private struct BoltV3ReferenceHub: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
                                           count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
                     ForEach(items) { item in
-                        BoltV3RouteLink(item: item, openChat: openChat, openTools: openTools) {
+                        Button { select(item) } label: {
                             VStack(alignment: .leading, spacing: 7) {
                                 Image(systemName: item.icon).foregroundStyle(BoltAppearance.aqua)
                                 Text(item.title).font(.headline).foregroundStyle(.primary)
@@ -1440,7 +1451,7 @@ private struct BoltV3ReferenceHub: View {
                             .contentShape(Rectangle())
                             .accessibilityElement(children: .combine)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.borderless)
                         .accessibilityIdentifier("bolt-v3-\(item.id)")
                     }
                 }
@@ -1480,11 +1491,17 @@ private struct BoltV3RouteLink<LabelContent: View>: View {
         switch item.route {
         case .chat: Button(action: openChat, label: label)
         case .tools: Button(action: openTools, label: label)
-        default: NavigationLink(destination: destination, label: label)
+        default: NavigationLink {
+            BoltV3RouteDestination(item: item)
+        } label: { label() }
         }
     }
+}
 
-    @ViewBuilder private func destination() -> some View {
+private struct BoltV3RouteDestination: View {
+    let item: BoltV3Catalog
+
+    @ViewBuilder var body: some View {
         switch item.route {
         case .desk:
             if item.id == "space" { BoltSpaceScreen() }

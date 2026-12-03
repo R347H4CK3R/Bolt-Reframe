@@ -47,5 +47,9 @@ final class BoltSpaceLibraryUITests: XCTestCase {
         entry.tap()
         XCTAssertTrue(app.staticTexts[payload].waitForExistence(timeout: 10))
         XCTAssertFalse(app.textViews.firstMatch.exists)
+        app.navigationBars.firstMatch.buttons["BackButton"].tap()
+        XCTAssertTrue(layout.waitForExistence(timeout: 10), "Back from the preview must return to Space")
+        app.navigationBars.firstMatch.buttons["BackButton"].tap()
+        XCTAssertTrue(space.waitForExistence(timeout: 10), "One Space tap must not push other catalog destinations")
     }
 }
