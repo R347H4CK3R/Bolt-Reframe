@@ -7,7 +7,6 @@ import ImageIO
 @MainActor
 struct BoltPhotoScreen: View {
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.supportsImagePlayground) private var supportsImagePlayground
     @State private var showSystemPhoto = false
     @State private var systemPhotoRequest: UUID?
     @State private var systemPhotoPrompt = ""
@@ -39,28 +38,12 @@ struct BoltPhotoScreen: View {
 
     var body: some View {
         Form {
-            Section("Apple Image Playground") {
-                let offerSystemPhoto = supportsImagePlayground && network.mode == .auto
-                Button("Open Image Playground", systemImage: "sparkles.rectangle.stack") {
-                    guard offerSystemPhoto, job == nil, clipTask == nil else { return }
-                    let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !clean.isEmpty, clean.utf8.count <= 1000 else {
-                        status = "Enter a short description before opening Image Playground."
-                        return
-                    }
-                    systemPhotoPrompt = clean
-                    systemPhotoRequest = UUID()
-                    showSystemPhoto = true
-                }
-                .disabled(!offerSystemPhoto || job != nil || clipTask != nil)
-                .accessibilityIdentifier("bolt-photo-open-image-playground")
-                if network.mode == .offline {
-                    Text("Offline keeps Image Playground off. A compatible Core ML pack can still render locally.")
-                } else if !supportsImagePlayground {
-                    Text("Image Playground is unavailable on this device or in its current settings.")
-                } else {
-                    Text("Opens Apple’s image creation sheet using only the description above. You choose the style and whether to keep an image. Apple’s settings and service limits apply.")
-                }
+            if #available(iOS 18.1, *) {
+                BoltSystemPhotoSection(
+                    mode: network.mode, busy: job != nil || clipTask != nil, prompt: systemPhotoPrompt,
+                    presenting: $showSystemPhoto, open: requestSystemPhoto,
+                    completed: receiveSystemPhoto, cancelled: cancelSystemPhoto
+                )
             }
             Section("Local Core ML model") {
                 Button("Choose model folder", systemImage: "folder") { choosing = true }
@@ -157,20 +140,31 @@ struct BoltPhotoScreen: View {
                 status = error.localizedDescription
             }
         }
-        .imagePlaygroundSheet(isPresented: $showSystemPhoto, concept: systemPhotoPrompt, sourceImage: nil,
-            onCompletion: { url in receiveSystemPhoto(url) },
-            onCancellation: { systemPhotoRequest = nil; systemPhotoPrompt = "" })
         .onChange(of: network.mode) { _, mode in
-            if mode == .offline {
-                systemPhotoRequest = nil
-                systemPhotoPrompt = ""
-                showSystemPhoto = false
-            }
+            if mode == .offline { cancelSystemPhoto() }
         }
         .onChange(of: scenePhase) { _, new in if new == .background { job?.cancel(); clipTask?.cancel() } }
         .onChange(of:clipFormat) { _, _ in removeClip() }
         .onChange(of:clipSeconds) { _, _ in removeClip() }
         .onDisappear { job?.cancel(); clipTask?.cancel(); removeOutput() }
+    }
+
+    private func requestSystemPhoto() {
+        guard network.mode == .auto, job == nil, clipTask == nil else { return }
+        let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean.utf8.count <= 1000 else {
+            status = "Enter a short description before opening Image Playground."
+            return
+        }
+        systemPhotoPrompt = clean
+        systemPhotoRequest = UUID()
+        showSystemPhoto = true
+    }
+
+    private func cancelSystemPhoto() {
+        systemPhotoRequest = nil
+        systemPhotoPrompt = ""
+        showSystemPhoto = false
     }
 
     private func receiveSystemPhoto(_ url: URL) {
@@ -275,5 +269,36 @@ struct BoltPhotoScreen: View {
         if let output { try? FileManager.default.removeItem(at: output) }
         output = nil
         result = nil
+    }
+}
+
+@available(iOS 18.1, *)
+@MainActor
+private struct BoltSystemPhotoSection: View {
+    let mode: BoltConnectionMode
+    let busy: Bool
+    let prompt: String
+    @Binding var presenting: Bool
+    let open: () -> Void
+    let completed: (URL) -> Void
+    let cancelled: () -> Void
+    @Environment(\.supportsImagePlayground) private var supportsImagePlayground
+
+    var body: some View {
+        Section("Apple Image Playground") {
+            let offerSystemPhoto = supportsImagePlayground && mode == .auto
+            Button("Open Image Playground", systemImage: "sparkles.rectangle.stack", action: open)
+                .disabled(!offerSystemPhoto || busy)
+                .accessibilityIdentifier("bolt-photo-open-image-playground")
+            if mode == .offline {
+                Text("Offline keeps Image Playground off. A compatible Core ML pack can still render locally.")
+            } else if !supportsImagePlayground {
+                Text("Image Playground is unavailable on this device or in its current settings.")
+            } else {
+                Text("Opens Apple’s image creation sheet using only the description above. You choose the style and whether to keep an image. Apple’s settings and service limits apply.")
+            }
+        }
+        .imagePlaygroundSheet(isPresented: $presenting, concept: prompt, sourceImage: nil,
+            onCompletion: completed, onCancellation: cancelled)
     }
 }
