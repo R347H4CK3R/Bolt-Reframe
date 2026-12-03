@@ -16,9 +16,9 @@ struct BoltReadOnlyOfficePreview: UIViewControllerRepresentable {
             url as NSURL
         }
 
-        func previewController(_ controller: QLPreviewController, editingModeFor item: any QLPreviewItem) -> QLPreviewItemEditingMode { .disabled }
+        nonisolated func previewController(_ controller: QLPreviewController, editingModeFor item: any QLPreviewItem) -> QLPreviewItemEditingMode { .disabled }
 
-        func previewController(_ controller: QLPreviewController, shouldOpen url: URL, for item: any QLPreviewItem) -> Bool { false }
+        nonisolated func previewController(_ controller: QLPreviewController, shouldOpen url: URL, for item: any QLPreviewItem) -> Bool { false }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(url: url) }
