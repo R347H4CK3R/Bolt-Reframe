@@ -85,29 +85,45 @@ enum BoltModelRecommendation {
             guard let model = inventory.first(where: { $0.catalog.id == lock.id }) else {
                 return .failure(.lockedNotInstalled)
             }
-            guard ArtifactIdentity(catalog: model.catalog) == lock else {
+            guard ArtifactIdentity(catalog: model.catalog) == lock ||
+                  reviewedInstalledDerivative(for: model.catalog) == Optional(lock) else {
                 return .failure(.lockedIdentityChanged)
             }
             if let why = ineligible(model, requirements) {
                 return .failure(.lockedIneligible(why))
             }
+            // A valid stock or packed receipt is still not interchangeable under manual lock.
+            guard model.receipt == Optional(lock) else { return .failure(.lockedIdentityChanged) }
             return .success(lock)
         case let .automatic(profile):
             let candidates = inventory.filter { ineligible($0, requirements) == nil }
-            guard let selected = candidates.min(by: { precedes($0, $1, profile: profile) }) else {
+            guard let selected = candidates.min(by: { precedes($0, $1, profile: profile) }),
+                  let receipt = selected.receipt else {
                 return .failure(.noEligibleInstalled)
             }
-            return .success(ArtifactIdentity(catalog: selected.catalog))
+            return .success(receipt)
         }
     }
 
     private static func ineligible(_ model: Installed, _ needs: Requirements) -> Ineligibility? {
         guard let receipt = model.receipt else { return .missingReceipt }
-        guard receipt == ArtifactIdentity(catalog: model.catalog) else { return .receiptMismatch }
+        guard receipt == ArtifactIdentity(catalog: model.catalog)
+                || reviewedInstalledDerivative(for: model.catalog) == Optional(receipt) else {
+            return .receiptMismatch
+        }
         guard needs.capabilities.isSubset(of: model.capabilities) else { return .missingCapabilities }
         guard needs.contextTokens <= model.catalog.contextTokens else { return .insufficientContext }
-        guard needs.memoryBudgetBytes >= model.catalog.estimatedMemoryBytes else { return .insufficientMemory }
+        guard needs.memoryBudgetBytes >= max(model.catalog.estimatedMemoryBytes, receipt.byteCount) else {
+            return .insufficientMemory
+        }
         return nil
+    }
+
+    private static func reviewedInstalledDerivative(for entry: BoltModelCatalogPolicy.Entry) -> ArtifactIdentity? {
+        typealias Reviewed = BoltModelCatalogPolicy.ReviewedQwen3
+        guard Reviewed.matchesSource(entry) else { return nil }
+        return ArtifactIdentity(id: entry.id, revision: entry.revision,
+                                sha256: Reviewed.packedSHA, byteCount: Reviewed.packedBytes)
     }
 
     private static func precedes(_ lhs: Installed, _ rhs: Installed, profile: AutoProfile) -> Bool {

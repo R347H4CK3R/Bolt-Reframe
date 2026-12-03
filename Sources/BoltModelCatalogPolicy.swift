@@ -13,13 +13,47 @@ enum BoltModelCatalogPolicy {
         case insufficientStorage, insufficientMemory, sizeMismatch, shaMismatch, unsupportedGGUF
     }
     enum Family: String, Decodable, Sendable {
-        case smollm2, mistral, qwen2_5
+        case smollm2, mistral, qwen2_5, qwen3
     }
     enum Quantization: String, Decodable, Sendable {
         case q4_0 = "Q4_0", q4KM = "Q4_K_M", q5KM = "Q5_K_M", q8_0 = "Q8_0"
     }
     enum ModelLicense: String, Decodable, Sendable {
         case apache2 = "Apache-2.0", mit = "MIT"
+    }
+
+    // The sole reviewed legacy header repack. Source/packed tuples match the pinned
+    // ModelPack/packing-plan.json, but are not obtained from a runtime manifest.
+    enum ReviewedQwen3 {
+        static let revision = "18727206c51467496bfba014368bd0a30e97f411"
+        static let stockBytes: Int64 = 2_497_281_120
+        static let stockSHA = "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
+        static let packedBytes: Int64 = 2_497_282_720
+        static let packedSHA = "430e67300a501e31fa0a1a7d458d271c119c20ff2f35e92428619b72d2b6f018"
+
+        // Separate Qwen first-party LICENSE, reviewed for this specific stock quantization.
+        // Unsloth's exact GGUF pointer identifies the Qwen3-4B-Instruct-2507 derivative and
+        // declares Apache-2.0. This notice is display evidence, not a model download origin.
+        struct NoticeEvidence: Sendable {
+            let publisher: String
+            let repository: String
+            let revision: String
+            let license: ModelLicense
+
+            var url: String {
+                "https://huggingface.co/\(publisher)/\(repository)/blob/\(revision)/LICENSE"
+            }
+        }
+        static let notice = NoticeEvidence(publisher: "Qwen", repository: "Qwen3-4B-Instruct-2507",
+            revision: "1b4199c4f36b0cef378bfb12390c18780c18af4c", license: .apache2)
+
+        static func matchesSource(_ entry: Entry) -> Bool {
+            entry.publisher == "unsloth"
+                && entry.repository == "Qwen3-4B-Instruct-2507-GGUF"
+                && entry.filename == "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+                && entry.revision == revision && entry.byteCount == stockBytes && entry.sha256 == stockSHA
+                && entry.family == .qwen3 && entry.quantization == .q4KM && entry.license == notice.license
+        }
     }
 
     struct Entry: Decodable, Identifiable, Sendable {
@@ -88,8 +122,12 @@ enum BoltModelCatalogPolicy {
                   (BoltModelCatalogPolicy.minimumBytes...BoltModelCatalogPolicy.maximumBytes).contains(byteCount),
                   estimatedMemoryBytes >= byteCount, estimatedMemoryBytes <= 16_000_000_000,
                   (512...32_768).contains(contextTokens),
-                  rawDownload == "\(origin)/resolve/\(revision)/\(filename)",
-                  rawLicense == "\(origin)/blob/\(revision)/LICENSE" else {
+                  rawDownload == "\(origin)/resolve/\(revision)/\(filename)" else {
+                throw PolicyError.invalidMetadata
+            }
+            let expectedNotice = ReviewedQwen3.matchesSource(self)
+                ? ReviewedQwen3.notice.url : "\(origin)/blob/\(revision)/LICENSE"
+            guard rawLicense == expectedNotice else {
                 throw PolicyError.invalidMetadata
             }
         }

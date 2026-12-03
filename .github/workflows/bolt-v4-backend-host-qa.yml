@@ -31,3 +31,5 @@ jobs:
           "$scratch/recommend"
           swiftc -swift-version 6 -parse-as-library Sources/BoltRegularDraftGate.swift Tests/BoltRegularDraftGateChecks.swift -o "$scratch/turns"
           "$scratch/turns"
+          swiftc -swift-version 6 -parse-as-library Sources/BoltModelCatalogPolicy.swift Sources/BoltModelRecommendation.swift Tests/ModelDerivativeChecks.swift -o "$scratch/derivative"
+          "$scratch/derivative"
