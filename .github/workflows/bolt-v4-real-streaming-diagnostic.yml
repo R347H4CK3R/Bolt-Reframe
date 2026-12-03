@@ -92,9 +92,16 @@ jobs:
           path = paths[0]
           with path.open("rb") as f:
               payload = plistlib.load(f)
-          targets = [target for config in payload["TestConfigurations"] for target in config["TestTargets"]
-                     if target["BlueprintName"] == "BoltConnectedUITests"]
-          assert len(targets) == 1
+          name = "BoltConnectedUITests"
+          if "TestConfigurations" in payload:
+              targets = [target for config in payload["TestConfigurations"] for target in config["TestTargets"]
+                         if target.get("BlueprintName") == name]
+          else:
+              targets = [target for key, target in payload.items()
+                         if not key.startswith("__") and isinstance(target, dict)
+                         and (key == name or target.get("BlueprintName") == name
+                              or pathlib.PurePath(target.get("TestBundlePath", "")).name == name + ".xctest")]
+          assert len(targets) == 1, "Expected exactly one Bolt UI test target"
           targets[0].setdefault("EnvironmentVariables", {}).update(
               BOLT_REAL_STREAM_RUN="1", BOLT_STREAM_FINISH_ID=os.environ["BOLT_STREAM_FINISH_ID"],
               BOLT_STREAM_STOP_ID=os.environ["BOLT_STREAM_STOP_ID"])
