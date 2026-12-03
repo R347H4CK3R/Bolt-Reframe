@@ -39,6 +39,30 @@ actor LocalModel {
         return new
     }
 
+    /// Explicit no-tools route. Callers must still restrict this to regular
+    /// typed chat; the generic answer remains the tool-capable path.
+    func answerRegularTextOnly(_ input: String, file: URL,
+                               onDraft: (@Sendable (String) -> Void)? = nil) throws -> ModelReply {
+        try Task.checkCancellation()
+        guard let prompt = BoltRegularTextOnlyPolicy.prompt(for: input) else {
+            throw OneKitError.message("Enter a plain-text question of up to 850 UTF-8 bytes.")
+        }
+        let native = try load(file)
+        let filterDraft: (@Sendable (String) -> Void)?
+        if let onDraft {
+            filterDraft = { candidate in
+                guard let visible = BoltRegularTextOnlyPolicy.visible(candidate) else { return }
+                onDraft(visible)
+            }
+        } else { filterDraft = nil }
+        let raw = try generate(prompt, using: native, grammar: nil, onDraft: filterDraft)
+        try Task.checkCancellation()
+        guard let visible = BoltRegularTextOnlyPolicy.visible(raw) else {
+            throw OneKitError.message("The offline model didn’t produce a plain-text reply. Try a different question.")
+        }
+        return ModelReply(text: visible, trace: [], embeddedToolCount: nil)
+    }
+
     /// Snapshots are optional, synchronous, transient draft text. Keep handlers
     /// nonblocking; final classification and tool execution remain here.
     func answer(_ input: String, file: URL, workspace: URL, prior: [(String,String)],

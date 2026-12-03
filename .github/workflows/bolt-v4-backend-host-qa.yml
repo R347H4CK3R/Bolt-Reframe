@@ -11,7 +11,7 @@ jobs:
   host:
     if: github.ref == 'refs/heads/qa/bolt-v4-backend-host'
     runs-on: macos-26
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -33,3 +33,13 @@ jobs:
           "$scratch/turns"
           swiftc -swift-version 6 -parse-as-library Sources/BoltModelCatalogPolicy.swift Sources/BoltModelRecommendation.swift Tests/ModelDerivativeChecks.swift -o "$scratch/derivative"
           "$scratch/derivative"
+          swiftc -swift-version 6 -parse-as-library Sources/BoltRegularTextOnlyPolicy.swift Tests/BoltRegularTextOnlyPolicyChecks.swift -o "$scratch/plain"
+          "$scratch/plain"
+      - name: Compile the detached plain-text route for ARM64 iPhone
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcrun --sdk iphoneos --show-sdk-version
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          bash scripts/build-ipa.sh --compile-only
