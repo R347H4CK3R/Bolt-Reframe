@@ -79,31 +79,16 @@ struct BoltV4Welcome: View {
             Text("Your assistant. Your device. Your data.")
                 .font(.subheadline)
                 .foregroundStyle(BoltV4Palette.secondary)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
-                                        count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
-                ForEach(BoltV4Suggestion.allCases) { suggestion in
-                    Button { choose(suggestion) } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Image(systemName: suggestion.symbol)
-                                .font(.headline)
-                                .foregroundStyle(BoltV4Palette.accent)
-                                .accessibilityHidden(true)
-                            Text(suggestion.title).font(.headline).foregroundStyle(BoltV4Palette.primary)
-                            Text(suggestion.detail).font(.caption).foregroundStyle(BoltV4Palette.secondary)
-                        }
-                        .multilineTextAlignment(.leading)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, minHeight: 86, maxHeight: .infinity, alignment: .topLeading)
-                        .background(BoltV4Palette.surface, in: RoundedRectangle(cornerRadius: 16))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 16).strokeBorder(BoltV4Palette.border)
-                                .allowsHitTesting(false)
-                        }
+            Group {
+                if typeSize.isAccessibilitySize {
+                    VStack(spacing: 10) {
+                        ForEach(BoltV4Suggestion.allCases) { card($0) }
                     }
-                    .buttonStyle(BoltV4CardPressStyle())
-                    .accessibilityElement(children: .combine)
-                    .accessibilityHint("Fills a draft for you to review. Does not send it.")
-                    .accessibilityIdentifier("bolt-v4-suggestion-" + suggestion.id)
+                } else {
+                    Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 10) {
+                        GridRow { card(.develop); card(.explore) }
+                        GridRow { card(.create); card(.research) }
+                    }
                 }
             }
             .padding(.top, 8)
@@ -111,6 +96,32 @@ struct BoltV4Welcome: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
+    }
+
+    private func card(_ suggestion: BoltV4Suggestion) -> some View {
+        Button { choose(suggestion) } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                Image(systemName: suggestion.symbol)
+                    .font(.headline)
+                    .foregroundStyle(BoltV4Palette.accent)
+                    .accessibilityHidden(true)
+                Text(suggestion.title).font(.headline).foregroundStyle(BoltV4Palette.primary)
+                Text(suggestion.detail).font(.caption).foregroundStyle(BoltV4Palette.secondary)
+            }
+            .multilineTextAlignment(.leading)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
+            .background(BoltV4Palette.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16).strokeBorder(BoltV4Palette.border)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(BoltV4CardPressStyle())
+        .accessibilityLabel(Text(suggestion.title + ", " + suggestion.detail))
+        .accessibilityHint("Fills a draft for you to review. Does not send it.")
+        .accessibilityIdentifier("bolt-v4-suggestion-" + suggestion.id)
     }
 }
 
