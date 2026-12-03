@@ -1,0 +1,66 @@
+name: Bolt pinned model privacy acceptance
+on:
+  push:
+    branches: [qa/bolt-3-pinned-model-runtime]
+    paths: [Sources/OneKitApp.swift, UITests/BoltPinnedModelPrivacyUITests.swift, .github/workflows/bolt-pinned-model-privacy.yml]
+permissions:
+  contents: read
+jobs:
+  model-simulator:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe' && github.ref == 'refs/heads/qa/bolt-3-pinned-model-runtime'
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build exact source for one iPhone 16 Plus simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          bash scripts/setup-simulator-framework.sh
+          xcodegen generate
+          mkdir -p build/pinned-model-proof
+          xcrun simctl list devices available --json > build/pinned-model-proof/devices.json
+          python3 - <<'PY' > build/pinned-model-proof/device.txt
+          import json
+          devices = json.load(open('build/pinned-model-proof/devices.json'))['devices']
+          rows = [(r, d['udid']) for r, ds in devices.items() if '.iOS-' in r
+                  for d in ds if d.get('isAvailable') and d['name'] == 'iPhone 16 Plus']
+          assert rows, 'No iPhone 16 Plus simulator on this runner'
+          runtime, udid = max(rows, key=lambda row: tuple(map(int, row[0].split('.iOS-')[1].split('-'))))
+          print(udid)
+          print(runtime)
+          PY
+          udid="$(head -n 1 build/pinned-model-proof/device.txt)"
+          tail -n 1 build/pinned-model-proof/device.txt
+          xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/sim-derived" \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build-for-testing
+      - name: Stage and SHA-256-check exact Qwen GGUF once
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/prepare-bundled-model.sh
+          app="$PWD/build/sim-derived/Build/Products/Debug-iphonesimulator/Bolt.app"
+          test -x "$app/Bolt"
+          test "$(stat -f %z vendor/BoltCore.gguf)" = 2497282720
+          rm -f vendor/StockQwen.gguf
+          ln vendor/BoltCore.gguf "$app/BoltCore.gguf"
+          printf '%s  %s\n' 430e67300a501e31fa0a1a7d458d271c119c20ff2f35e92428619b72d2b6f018 "$app/BoltCore.gguf" | shasum -a 256 -c
+      - name: Exercise six real model turns in one Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          udid="$(head -n 1 build/pinned-model-proof/device.txt)"
+          xcrun simctl boot "$udid" || xcrun simctl list devices booted | grep -F "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl uninstall "$udid" com.nickel.boltreframe || true
+          xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/sim-derived" \
+            -resultBundlePath "$PWD/build/PinnedModelPrivacy.xcresult" -parallel-testing-enabled NO \
+            -only-testing:BoltConnectedUITests/BoltPinnedModelPrivacyUITests \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test-without-building

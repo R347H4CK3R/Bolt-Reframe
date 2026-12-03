@@ -110,6 +110,7 @@ private struct Bubble: Identifiable {
     let text: String
     var trace: [ToolEvent] = []
     var sources: [BoltReference] = []
+    var generatedByLocalModel = false
     var researchQuestion: String? = nil
     var action: BoltChatAction? = nil
     var actionPrompt = ""
@@ -497,7 +498,7 @@ private final class ChatState: ObservableObject {
                 let workspace = try toolWorkspace(disposable: disposable)
                 let reply = try await model.answer(text,file:active,workspace:workspace,prior:context,memories:recallContext)
                 try Task.checkCancellation()
-                entries.append(Bubble(mine:false,text:reply.text,trace:reply.trace, origin:.local))
+                entries.append(Bubble(mine:false,text:reply.text,trace:reply.trace,generatedByLocalModel:true, origin:.local))
                 recent = [(text,reply.text)]
                 spokenReply = reply.text
                 status = reply.embeddedToolCount.map { "On-device reply · \($0) bundled tools · \(reply.trace.count) used" }
@@ -937,6 +938,7 @@ struct ChatScreen: View {
                     .accessibilityIdentifier("bolt-answer-origin")
             }
             Text(item.text).font(largeChatText ? .title3 : .body).textSelection(.enabled).frame(maxWidth:.infinity,alignment:item.mine ? .trailing : .leading)
+                .accessibilityIdentifier(item.generatedByLocalModel ? "bolt-ordinary-model-generated-reply" : "bolt-ordinary-transcript-text")
             ForEach(Array(item.sources.enumerated()),id:\.element.id) { number, source in
                 Link(destination:source.url) {
                     Label("[\(number + 1)] " + source.title,systemImage:"arrow.up.right.square")
@@ -1268,6 +1270,7 @@ private struct BoltTemporaryChatScreen: View {
                             ForEach(state.entries) { entry in
                                 Text(entry.text)
                                     .textSelection(.enabled)
+                                    .accessibilityIdentifier(entry.generatedByLocalModel ? "bolt-temporary-model-generated-reply" : "bolt-temporary-transcript-text")
                                     .padding(12)
                                     .frame(maxWidth: .infinity, alignment: entry.mine ? .trailing : .leading)
                                     .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
