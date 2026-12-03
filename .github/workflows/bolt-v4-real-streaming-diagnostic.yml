@@ -122,7 +122,11 @@ jobs:
             -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
             -maximum-test-execution-time-allowance 270 -resultBundlePath "$result" \
             -only-testing:BoltConnectedUITests/BoltV4RealOfflinePlainStreamingUITests \
-            > "$root/test.log" 2>&1 || { echo "Real streaming XCTest failed or timed out; no release evidence."; exit 1; }
+            2>&1 | tee "$root/test.log" | awk '
+              /^BOLT_TEST_PHASE (finish-start|stop-start|offline-ready|route-ready|confirmed|stop-visible|partial-visible|finish-authoritative|finish-reopened|stop-idle|stop-reopened)$/ {
+                print; fflush()
+              }
+            ' || { echo "Real streaming XCTest failed or timed out; no release evidence."; exit 1; }
           echo "Stage passed: XCTest process exited successfully; checking receipts."
           xcrun xcresulttool get test-results summary --path "$result" > "$root/summary.json"
           xcrun xcresulttool export attachments --path "$result" --output-path "$root/receipts" >/dev/null

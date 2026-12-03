@@ -1,4 +1,5 @@
 import XCTest
+import Foundation
 
 @MainActor
 final class BoltV4RealOfflinePlainStreamingUITests: XCTestCase {
@@ -6,6 +7,7 @@ final class BoltV4RealOfflinePlainStreamingUITests: XCTestCase {
     private let stopPrompt = "Write twelve short lines of plain prose describing an evening walk along a snowy beach."
 
     func testRealPartialCompletesAndReopens() throws {
+        phase("finish-start")
         let app = try start(finishPrompt, namespaceKey: "BOLT_STREAM_FINISH_ID")
         defer { app.terminate() }
         try requirePartial(app)
@@ -17,12 +19,14 @@ final class BoltV4RealOfflinePlainStreamingUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Offline reply in progress"].exists)
         XCTAssertFalse(app.buttons["Stop generating"].exists)
         let reply = try replyText(app, prompt: finishPrompt, origin: "On this iPhone")
+        phase("finish-authoritative")
         app.terminate()
         app.launch()
         XCTAssertTrue(app.staticTexts[finishPrompt].waitForExistence(timeout: 15))
         XCTAssertEqual(origins.count, 1)
         XCTAssertEqual(try replyText(app, prompt: finishPrompt, origin: "Saved reply"), reply)
         XCTAssertFalse(app.staticTexts["Offline reply in progress"].exists)
+        phase("finish-reopened")
         let receipt = XCTAttachment(string: reply)
         receipt.name = "bolt-finished-reply"
         receipt.lifetime = .keepAlways
@@ -30,6 +34,7 @@ final class BoltV4RealOfflinePlainStreamingUITests: XCTestCase {
     }
 
     func testRealPartialStopsAndDoesNotReopen() throws {
+        phase("stop-start")
         let app = try start(stopPrompt, namespaceKey: "BOLT_STREAM_STOP_ID")
         defer { app.terminate() }
         try requirePartial(app)
@@ -39,11 +44,13 @@ final class BoltV4RealOfflinePlainStreamingUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Send message"].waitForExistence(timeout: 25))
         XCTAssertFalse(app.staticTexts["Offline reply in progress"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["bolt-answer-origin"].exists)
+        phase("stop-idle")
         app.terminate()
         app.launch()
         XCTAssertTrue(app.staticTexts[stopPrompt].waitForExistence(timeout: 15))
         XCTAssertFalse(app.staticTexts["Offline reply in progress"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["bolt-answer-origin"].exists)
+        phase("stop-reopened")
         app.buttons["bolt-temporary-chat"].tap()
         XCTAssertTrue(app.navigationBars["Temporary Chat"].waitForExistence(timeout: 12))
         XCTAssertFalse(app.staticTexts[stopPrompt].isHittable)
@@ -66,25 +73,34 @@ final class BoltV4RealOfflinePlainStreamingUITests: XCTestCase {
         let mode = app.buttons["bolt-connection-toggle"]
         XCTAssertTrue(mode.waitForExistence(timeout: 10))
         XCTAssertEqual(mode.label, "Switch to Auto")
+        phase("offline-ready")
         input.tap()
         input.typeText(prompt)
         app.buttons["bolt-setup-menu"].tap()
         let route = app.buttons["bolt-offline-plain-choice"]
         XCTAssertTrue(route.waitForExistence(timeout: 12))
         XCTAssertTrue(route.isEnabled)
+        phase("route-ready")
         route.tap()
         let confirm = app.buttons["Send this message as offline plain chat"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 12))
         confirm.tap()
+        phase("confirmed")
         return app
     }
 
     private func requirePartial(_ app: XCUIApplication) throws {
         XCTAssertTrue(app.buttons["Stop generating"].waitForExistence(timeout: 10))
+        phase("stop-visible")
         // The production caption exists only when the gate accepts nonempty runtime output.
         XCTAssertTrue(app.staticTexts["Offline reply in progress"].waitForExistence(timeout: 110))
         XCTAssertTrue(app.buttons["Stop generating"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["bolt-answer-origin"].exists)
+        phase("partial-visible")
+    }
+
+    private func phase(_ marker: String) {
+        FileHandle.standardOutput.write(Data("BOLT_TEST_PHASE \(marker)\n".utf8))
     }
 
     private func replyText(_ app: XCUIApplication, prompt: String, origin: String) throws -> String {
