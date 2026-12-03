@@ -742,7 +742,7 @@ struct ChatScreen: View {
             .navigationDestination(item: $workRoute) { route in
                 switch route {
                 case .projects:
-                    BoltV3StarterScreen(title: "Project brief", help: "Draft the scope, tasks, and next steps. Save or share your draft when ready.")
+                    BoltProjectsScreen(navigationTitle: "Project brief")
                         .navigationBarTitleDisplayMode(.inline)
                 case .plugins:
                     BoltSkillsScreen()
@@ -1506,6 +1506,7 @@ private struct BoltV3RouteDestination: View {
         case .desk:
             if item.id == "space" { BoltSpaceScreen() }
             else { DeskScreen() }
+        case .projects: BoltProjectsScreen()
         case .studio: BoltStudioHome()
         case .recipes: RecipeScreen()
         case .skills: BoltSkillsScreen()
@@ -1514,6 +1515,7 @@ private struct BoltV3RouteDestination: View {
         case .video: BoltVideoSaveScreen(initialURL: nil)
         case .learn: LearnScreen()
         case .generalSettings: BoltV3GeneralSettings()
+        case .updates: BoltUpdateScreen()
         case .dailyReview: BoltDailyReviewScreen()
         case .browserSettings: BoltV3BrowserSettings()
         case let .starter(title): BoltV3StarterScreen(title: title, help: item.detail)

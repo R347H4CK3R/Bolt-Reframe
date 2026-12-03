@@ -45,6 +45,16 @@ final class BoltNetwork: ObservableObject {
         return try await fetch(request,maxBytes:maxBytes)
     }
 
+    func checkForBoltUpdate(_ installed: BoltUpdateCatalog.Installed, iOS: String) async throws -> BoltUpdateCatalog.Outcome {
+        guard mode == .auto else { throw BoltConnectionError.offline }
+        guard installed.canCheck else { throw BoltUpdateCatalog.Failure.unsupportedInstallation }
+        let endpoint = BoltUpdateCatalog.catalogURL
+        var request = URLRequest(url: endpoint)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let payload = try await fetch(request, maxBytes: BoltUpdateCatalog.maximumBytes, requiredFinalURL: endpoint)
+        return try BoltUpdateCatalog.result(in: payload, installed: installed, iOS: iOS)
+    }
+
     func latestPublicRelease(_ query: BoltReleaseQuery) async throws -> BoltRelease {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--bolt-release-delayed-fixture") {
@@ -188,7 +198,8 @@ final class BoltNetwork: ObservableObject {
         return file
     }
 
-    private func fetch(_ request: URLRequest, maxBytes: Int, acceptedCodes: Set<Int> = [200]) async throws -> Data {
+    private func fetch(_ request: URLRequest, maxBytes: Int, acceptedCodes: Set<Int> = [200],
+                       requiredFinalURL: URL? = nil) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 7
         config.timeoutIntervalForResource = 10
@@ -204,6 +215,7 @@ final class BoltNetwork: ObservableObject {
             let (stream, response) = try await session.bytes(for:request)
             try gate.assertCurrent(token)
             guard let http = response as? HTTPURLResponse, acceptedCodes.contains(http.statusCode),
+                  requiredFinalURL == nil || http.url == requiredFinalURL,
                   http.expectedContentLength <= Int64(maxBytes) else { throw BoltConnectionError.response }
             var bytes = Data()
             for try await byte in stream {

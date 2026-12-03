@@ -69,6 +69,7 @@ jobs:
             -only-testing:BoltConnectedUITests/BoltTemporaryChatUITests \
             -only-testing:BoltConnectedUITests/BoltReferenceWorkComposerUITests \
             -only-testing:BoltConnectedUITests/BoltSpaceLibraryUITests \
+            -only-testing:BoltConnectedUITests/BoltProjectsPersistenceUITests \
             CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test
       - name: Construct a strictly bounded unsigned QA archive
         if: github.event_name == 'push' || inputs.retain_small_qa_archive

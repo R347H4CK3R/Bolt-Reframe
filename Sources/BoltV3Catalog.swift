@@ -2,7 +2,7 @@ import Foundation
 
 struct BoltV3Catalog: Identifiable, Sendable {
     enum Route: Equatable, Sendable {
-        case generalSettings, dailyReview, desk, studio, recipes, skills, memory, chat, browserSettings, windows, video, tools, learn
+        case generalSettings, updates, dailyReview, desk, projects, studio, recipes, skills, memory, chat, browserSettings, windows, video, tools, learn
         case starter(String)
     }
 
@@ -15,7 +15,7 @@ struct BoltV3Catalog: Identifiable, Sendable {
     static let work: [Self] = [
         .init(id: "space", title: "Space", detail: "Work with local notes and files.", icon: "tray.full", route: .desk),
         .init(id: "files", title: "Files", detail: "Open Bolt’s local workspace for notes and files.", icon: "doc.on.doc", route: .desk),
-        .init(id: "projects", title: "Projects", detail: "Start a project with scope, tasks and next steps.", icon: "folder", route: .starter("Project brief")),
+        .init(id: "projects", title: "Projects", detail: "Open saved projects, tasks, notes and files.", icon: "folder", route: .projects),
         .init(id: "images", title: "Images", detail: "Open Studio to generate an image.", icon: "photo.on.rectangle", route: .studio),
         .init(id: "scheduled", title: "Tasks", detail: "Open Daily Review and manage its background checks.", icon: "calendar.badge.clock", route: .dailyReview),
         .init(id: "code", title: "Code", detail: "Open the on-device workspace.", icon: "terminal", route: .desk),
@@ -30,6 +30,7 @@ struct BoltV3Catalog: Identifiable, Sendable {
     ]
 
     static let settings: [Self] = [
+        .init(id: "updates", title: "Bolt updates", detail: "Check the public catalog for a newer Bolt build.", icon: "arrow.clockwise", route: .updates),
         .init(id: "general", title: "General", detail: "Choose appearance and chat text size.", icon: "gearshape", route: .generalSettings),
         .init(id: "wallet", title: "Wallet", detail: "Organize receipts without storing card numbers.", icon: "wallet.bifold", route: .starter("Receipt log")),
         .init(id: "usage", title: "Usage and limits", detail: "See the local model and training workspace.", icon: "gauge.with.dots.needle.50percent", route: .learn),

@@ -1,10 +1,18 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
+import ImagePlayground
+import ImageIO
 
 @MainActor
 struct BoltPhotoScreen: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.supportsImagePlayground) private var supportsImagePlayground
+    @State private var showSystemPhoto = false
+    @State private var systemPhotoRequest: UUID?
+    @State private var systemPhotoPrompt = ""
+    @State private var fromImagePlayground = false
+    private static let maxSystemImageBytes = 16 * 1024 * 1024
     @State private var choosing = false
     @EnvironmentObject private var network: BoltNetwork
     @State private var folder: URL?
@@ -31,7 +39,30 @@ struct BoltPhotoScreen: View {
 
     var body: some View {
         Form {
-            Section("On-device AI photo") {
+            Section("Apple Image Playground") {
+                let offerSystemPhoto = supportsImagePlayground && network.mode == .auto
+                Button("Open Image Playground", systemImage: "sparkles.rectangle.stack") {
+                    guard offerSystemPhoto, job == nil, clipTask == nil else { return }
+                    let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !clean.isEmpty, clean.utf8.count <= 1000 else {
+                        status = "Enter a short description before opening Image Playground."
+                        return
+                    }
+                    systemPhotoPrompt = clean
+                    systemPhotoRequest = UUID()
+                    showSystemPhoto = true
+                }
+                .disabled(!offerSystemPhoto || job != nil || clipTask != nil)
+                .accessibilityIdentifier("bolt-photo-open-image-playground")
+                if network.mode == .offline {
+                    Text("Offline keeps Image Playground off. A compatible Core ML pack can still render locally.")
+                } else if !supportsImagePlayground {
+                    Text("Image Playground is unavailable on this device or in its current settings.")
+                } else {
+                    Text("Opens Apple’s image creation sheet using only the description above. You choose the style and whether to keep an image. Apple’s settings and service limits apply.")
+                }
+            }
+            Section("Local Core ML model") {
                 Button("Choose model folder", systemImage: "folder") { choosing = true }
                     .disabled(job != nil)
                     .accessibilityIdentifier("bolt-photo-choose-model")
@@ -85,7 +116,7 @@ struct BoltPhotoScreen: View {
             if let result, let output {
                 Section("Result") {
                     Image(uiImage: result).resizable().scaledToFit()
-                        .accessibilityLabel("Locally generated image")
+                        .accessibilityLabel(fromImagePlayground ? "Image from Apple Image Playground" : "Locally generated image")
                     ShareLink(item: output) { Label("Share PNG", systemImage: "square.and.arrow.up") }
                     Picker("Clip layout", selection:$clipFormat) {
                         ForEach(BoltMoviePlan.Format.allCases) { Text($0.rawValue).tag($0) }
@@ -126,10 +157,50 @@ struct BoltPhotoScreen: View {
                 status = error.localizedDescription
             }
         }
+        .imagePlaygroundSheet(isPresented: $showSystemPhoto, concept: systemPhotoPrompt, sourceImage: nil,
+            onCompletion: { url in receiveSystemPhoto(url) },
+            onCancellation: { systemPhotoRequest = nil; systemPhotoPrompt = "" })
+        .onChange(of: network.mode) { _, mode in
+            if mode == .offline {
+                systemPhotoRequest = nil
+                systemPhotoPrompt = ""
+                showSystemPhoto = false
+            }
+        }
         .onChange(of: scenePhase) { _, new in if new == .background { job?.cancel(); clipTask?.cancel() } }
         .onChange(of:clipFormat) { _, _ in removeClip() }
         .onChange(of:clipSeconds) { _, _ in removeClip() }
         .onDisappear { job?.cancel(); clipTask?.cancel(); removeOutput() }
+    }
+
+    private func receiveSystemPhoto(_ url: URL) {
+        guard systemPhotoRequest != nil, network.mode == .auto else { return }
+        systemPhotoRequest = nil
+        systemPhotoPrompt = ""
+        do {
+            guard url.isFileURL,
+                  let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size > 0, size <= Self.maxSystemImageBytes,
+                  let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let pixels = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 2048
+                  ] as CFDictionary) else { throw BoltNativePhoto.Failure.png }
+            let picture = UIImage(cgImage: pixels)
+            guard let data = picture.pngData(), data.count <= Self.maxSystemImageBytes else {
+                throw BoltNativePhoto.Failure.png
+            }
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("Bolt-ImagePlayground-" + UUID().uuidString + ".png")
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+            removeOutput()
+            result = picture
+            output = file
+            fromImagePlayground = true
+            status = "Image Playground returned an image. Use Share PNG to keep a copy."
+        } catch {
+            status = "The image from Image Playground could not be opened. The earlier result was kept."
+        }
     }
 
     private func selectBundle(_ pack: BoltPhotoPack) {
@@ -162,6 +233,7 @@ struct BoltPhotoScreen: View {
                 removeOutput()
                 result = picture
                 output = file
+                fromImagePlayground = false
                 status = "Image created on this device. Use Share PNG to keep a copy."
             } catch is CancellationError {
                 status = "Generation cancelled."

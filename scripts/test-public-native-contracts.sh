@@ -18,3 +18,13 @@ swiftc -swift-version 6 -parse-as-library Sources/BoltTemporaryWorkspace.swift T
 "$stage/privacy"
 swiftc -swift-version 6 -parse-as-library Sources/BoltFiniteVideoTransferLease.swift Tests/ReleaseChecks/BoltVideoBackgroundGraceChecks.swift -o "$stage/lease"
 "$stage/lease"
+python3 Tests/ReleaseChecks/test_ios_projects_wiring.py
+python3 Tests/ReleaseChecks/test_bolt_update_wiring.py
+python3 Tests/ReleaseChecks/test_space_plain_scroll_wiring.py Sources/BoltSpaceScreen.swift
+python3 Tests/ReleaseChecks/test_system_photo_contract.py Sources/BoltPhotoScreen.swift
+swiftc -swift-version 6 -parse-as-library Sources/BoltProjectStore.swift Tests/ReleaseChecks/BoltProjectStoreChecks.swift -o "$stage/projects"
+"$stage/projects"
+swiftc -swift-version 6 -parse-as-library Sources/BoltSpaceFileStore.swift Tests/ReleaseChecks/BoltSpaceFileChecks.swift -o "$stage/space"
+"$stage/space"
+swiftc -swift-version 6 -parse-as-library Sources/BoltUpdateCatalog.swift Tests/ReleaseChecks/BoltUpdateCatalogChecks.swift -o "$stage/updates"
+"$stage/updates"
