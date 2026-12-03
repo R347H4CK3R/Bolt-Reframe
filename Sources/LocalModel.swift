@@ -1,4 +1,37 @@
 import Foundation
+#if DEBUG && canImport(os)
+import Dispatch
+import os
+#endif
+
+// Simulator QA opt-in only. No prompt, response, file path, or tool data is logged.
+private struct BoltInferenceTiming {
+    enum Phase: String {
+        case coldLoadBegin, coldLoadEnd, reusedModel, prefillBegin, prefillEnd
+        case firstPiece, decodeEnd, answerEnd, cancellationObserved
+    }
+
+    #if DEBUG && canImport(os)
+    private static let logger = Logger(subsystem: "com.nickel.boltreframe", category: "InferenceTiming")
+    private let id = UUID().uuidString
+    private let started = DispatchTime.now().uptimeNanoseconds
+
+    static func begin() -> Self? {
+        guard ProcessInfo.processInfo.environment["BOLT_DEBUG_MODEL_TIMING"] == "1" else { return nil }
+        return Self()
+    }
+
+    func mark(_ phase: Phase) {
+        let instant = DispatchTime.now().uptimeNanoseconds
+        let ms = (instant - started) / 1_000_000
+        let monotonicMS = instant / 1_000_000
+        Self.logger.notice("inference turn=\(id, privacy: .public) stage=\(phase.rawValue, privacy: .public) elapsed_ms=\(ms, privacy: .public) monotonic_ms=\(monotonicMS, privacy: .public)")
+    }
+    #else
+    static func begin() -> Self? { nil }
+    func mark(_ phase: Phase) {}
+    #endif
+}
 
 private final class NativeHandle: @unchecked Sendable {
     let pointer: UnsafeMutableRawPointer
@@ -39,8 +72,16 @@ actor LocalModel {
     }
 
     func answer(_ input: String, file: URL, workspace: URL, prior: [(String,String)], memories:[String]=[]) throws -> ModelReply {
+        let timing = BoltInferenceTiming.begin()
+        defer {
+            if Task.isCancelled { timing?.mark(.cancellationObserved) }
+            timing?.mark(.answerEnd)
+        }
         try Task.checkCancellation()
+        let cold = handle == nil
+        timing?.mark(cold ? .coldLoadBegin : .reusedModel)
         let native = try load(file)
+        if cold { timing?.mark(.coldLoadEnd) }
         let tools = ToolCore(folder:workspace)
         var buffer = [CChar](repeating:0,count:4097)
         let info = buffer.withUnsafeMutableBufferPointer {
@@ -61,7 +102,7 @@ actor LocalModel {
         for round in 0..<3 {
             try Task.checkCancellation()
             let response = try generate(base+"<|im_start|>assistant\n",using:native,
-                                        grammar:round==0 ? pack.grammarForExplicitCall(input) : nil)
+                                        grammar:round==0 ? pack.grammarForExplicitCall(input) : nil, timing:timing)
             if let call = ToolCall.parse(response) {
                 guard toolTurn.claim(call) else {
                     return ModelReply(text:"I stopped because the model repeated a tool request. The results already collected are below.",trace:trace,embeddedToolCount:embedded)
@@ -119,14 +160,17 @@ actor LocalModel {
         return response
     }
 
-    private func generate(_ prompt: String, using native: NativeHandle, grammar: String?, maxTokens: Int32 = 320) throws -> String {
+    private func generate(_ prompt: String, using native: NativeHandle, grammar: String?, maxTokens: Int32 = 320, timing: BoltInferenceTiming? = nil) throws -> String {
+        timing?.mark(.prefillBegin)
         let start = prompt.withCString { p in
             if let grammar { return grammar.withCString { g in ok_prompt_begin(native.pointer,p,maxTokens,g) } }
             return ok_prompt_begin(native.pointer,p,maxTokens,nil)
         }
+        timing?.mark(.prefillEnd)
         guard start > 0 else {
             throw OneKitError.message(start == -2 ? "That request is too long for this phone’s model window. Try a shorter one." : "The model could not process the prompt.")
         }
+        defer { timing?.mark(.decodeEnd) }
         var data = Data()
         var piece = [CChar](repeating:0,count:2048)
         for _ in 0..<Int(maxTokens) {
@@ -136,6 +180,7 @@ actor LocalModel {
             }
             if count == 0 { break }
             guard count > 0, count <= piece.count else { throw OneKitError.message("The model stopped while generating.") }
+            if data.isEmpty { timing?.mark(.firstPiece) }
             data.append(contentsOf:piece.prefix(Int(count)).map { UInt8(bitPattern:$0) })
             if data.count >= 12_000 { break }
         }

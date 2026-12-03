@@ -2,7 +2,7 @@ name: Bolt pinned model privacy acceptance
 on:
   push:
     branches: [qa/bolt-3-pinned-model-runtime]
-    paths: [Sources/OneKitApp.swift, UITests/BoltPinnedModelPrivacyUITests.swift, .github/workflows/bolt-pinned-model-privacy.yml]
+    paths: [Sources/OneKitApp.swift, Sources/LocalModel.swift, UITests/BoltPinnedModelPrivacyUITests.swift, scripts/analyze-pinned-model-timing.py, .github/workflows/bolt-pinned-model-privacy.yml]
 permissions:
   contents: read
 jobs:
@@ -59,8 +59,28 @@ jobs:
           xcrun simctl boot "$udid" || xcrun simctl list devices booted | grep -F "$udid"
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl uninstall "$udid" com.nickel.boltreframe || true
+          chmod 700 build/pinned-model-proof
+          ephemeral="$(mktemp -d)"
+          trap 'rm -rf -- "$ephemeral"' EXIT
+          started="$(date '+%Y-%m-%d %H:%M:%S')"
+          test_rc=0
           xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
             -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/sim-derived" \
-            -resultBundlePath "$PWD/build/PinnedModelPrivacy.xcresult" -parallel-testing-enabled NO \
+            -resultBundlePath "$ephemeral/PinnedModelPrivacy.xcresult" -parallel-testing-enabled NO \
             -only-testing:BoltConnectedUITests/BoltPinnedModelPrivacyUITests \
-            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test-without-building
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test-without-building \
+            >"$ephemeral/raw-xctest.log" 2>&1 || test_rc=$?
+          # No raw XCResult, XCTest output or unified-log rows enter the job log.
+          # Capture filtered stored events before any Simulator shutdown.
+          timing_rc=0
+          if xcrun simctl spawn "$udid" log show --style json --start "$started" \
+               --predicate 'subsystem == "com.nickel.boltreframe" AND category == "InferenceTiming"' \
+               >"$ephemeral/raw-timing.json" 2>"$ephemeral/raw-timing-error.log"; then
+            python3 scripts/analyze-pinned-model-timing.py "$ephemeral/raw-timing.json" || timing_rc=$?
+          else
+            printf '%s\n' 'inference_timing=collection_unavailable'
+            timing_rc=1
+          fi
+          printf 'xctest_exit=%s timing_exit=%s\n' "$test_rc" "$timing_rc"
+          if (( test_rc != 0 )); then exit "$test_rc"; fi
+          exit "$timing_rc"

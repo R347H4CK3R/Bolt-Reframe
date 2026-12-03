@@ -1,3 +1,5 @@
+import Dispatch
+import os
 import XCTest
 
 @MainActor
@@ -8,6 +10,8 @@ final class BoltPinnedModelPrivacyUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-bolt.connection.mode", "offline"]
         app.launchEnvironment["BOLT_CHAT_TEST_NAMESPACE"] = UUID().uuidString
+        app.launchEnvironment["BOLT_DEBUG_MODEL_TIMING"] = "1"
+        let timing = Logger(subsystem: "com.nickel.boltreframe", category: "InferenceTiming")
         app.launch()
 
         let ordinaryInput = app.descendants(matching: .any)["bolt-question"].firstMatch
@@ -34,18 +38,27 @@ final class BoltPinnedModelPrivacyUITests: XCTestCase {
             input.tap()
             input.typeText(prompt)
             XCTAssertTrue(send.isEnabled, "The bundled model did not enable this ordinary text prompt at \(stage)")
+            let first = stage == "ordinary generation"
+            if first {
+                let ms = DispatchTime.now().uptimeNanoseconds / 1_000_000
+                timing.notice("qa stage=firstSendStart monotonic_ms=\(ms, privacy: .public)")
+            }
             send.tap()
+            if first {
+                let ms = DispatchTime.now().uptimeNanoseconds / 1_000_000
+                timing.notice("qa stage=firstWaitStart monotonic_ms=\(ms, privacy: .public)")
+            }
             let output = generated.element(boundBy: before)
             XCTAssertTrue(output.waitForExistence(timeout: 110),
-                          "No completed LocalModel.answer bubble at \(stage). UI: \(app.debugDescription)")
+                          "No completed LocalModel.answer bubble at \(stage)")
             XCTAssertEqual(generated.count, before + 1, "Expected exactly one new model answer at \(stage)")
             return normalized(output.label)
         }
 
         func expect(_ actual: String, includes expected: String, excludes forbidden: String? = nil, stage: String) {
-            XCTAssertTrue(actual.contains(expected), "Expected \(expected) at \(stage), got \(actual)")
+            XCTAssertTrue(actual.contains(expected), "Missing expected synthetic marker at \(stage)")
             if let forbidden {
-                XCTAssertFalse(actual.contains(forbidden), "Marker crossed scope at \(stage): \(actual)")
+                XCTAssertFalse(actual.contains(forbidden), "Synthetic marker crossed scope at \(stage)")
             }
         }
 
