@@ -25,16 +25,31 @@ actor LocalModel {
     func unload() { handle = nil }
 
     private func load(_ file: URL) throws -> NativeHandle {
+        try Task.checkCancellation()
         if let handle { return handle }
         #if targetEnvironment(simulator)
         let gpu: Int32 = 0
         #else
         let gpu: Int32 = 16
         #endif
-        guard let p = file.path.withCString({ok_model_open($0,gpu)}) else {
+        // The C bridge checks the native thread before invoking this task poll.
+        let shouldCancel: @convention(c) () -> Int32 = {
+            Task<Never, Never>.isCancelled ? 1 : 0
+        }
+        var opened: OKModel? = nil
+        let result = file.path.withCString { path in
+            ok_model_open_cancellable(path, gpu, shouldCancel, &opened)
+        }
+        if result == -2 { throw CancellationError() }
+        if result == -3 {
+            throw OneKitError.message("Couldn’t safely monitor the offline model load on this backend.")
+        }
+        guard result == 0, let p = opened else {
+            try Task.checkCancellation()
             throw OneKitError.message("Could not load this GGUF. Use Qwen3 4B Instruct 2507 Q4_K_M or a smaller compatible Qwen3 Instruct file.")
         }
         let new = NativeHandle(p)
+        try Task.checkCancellation()
         handle = new
         return new
     }

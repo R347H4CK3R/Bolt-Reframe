@@ -41,6 +41,7 @@ jobs:
           swiftc -swift-version 6 -parse-as-library Sources/BoltModelCatalogPolicy.swift Tests/ModelCatalogPolicyChecks.swift -o "$scratch/catalog"
           "$scratch/catalog"
           python3 -m unittest discover -s Tests -p 'test*.py'
+          python3 Tests/ReleaseChecks/test_cold_load_cancel_bridge.py .
           swiftc -swift-version 6 -parse-as-library Sources/BoltModelCatalogPolicy.swift Sources/BoltV4ModelCatalogScreen.swift Tests/BoltV4CatalogPresentationChecks.swift -o "$scratch/presentation"
           "$scratch/presentation"
       - name: Package and verify the unsigned ARM64 device IPA without a model
