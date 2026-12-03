@@ -20,7 +20,8 @@ assert 0 < file.stat().st_size <= 50_000_000, 'Public QA archive must not exceed
 with zipfile.ZipFile(file) as bundle:
     root='Payload/Bolt.app/'
     info=plistlib.loads(bundle.read(root+'Info.plist'))
-    assert (info['CFBundleIdentifier'],info['CFBundleShortVersionString'],info['CFBundleVersion']) == ('com.nickel.boltreframe','3.0.0','19')
+    assert (info['CFBundleIdentifier'],info['CFBundleShortVersionString'],info['CFBundleVersion'],info['MinimumOSVersion']) == ('com.nickel.boltreframe','4.0.0','20','26.0')
+    assert info['CFBundleDisplayName'] == 'Bolt v4'
     assert bundle.testzip() is None
     assert root+'Bolt' in bundle.namelist()
     assert root+'Frameworks/llama.framework/llama' in bundle.namelist()

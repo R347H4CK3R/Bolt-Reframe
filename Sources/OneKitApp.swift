@@ -24,7 +24,7 @@ struct BoltApp: App {
     @State private var hasLoadedWorkDraft = false
 
     @State private var showRootDesk = false
-    @AppStorage("bolt.appearance.scheme") private var appearance = BoltV3AppearanceChoice.dark
+    @AppStorage("bolt.appearance.scheme") private var appearance = BoltV3AppearanceChoice.system
     private enum BoltTab: Hashable { case home, assistant, work, toolbox }
 
     init() {
@@ -640,7 +640,6 @@ struct ChatScreen: View {
     @StateObject private var state = ChatState()
     @StateObject private var voice = BoltHandsFreeVoice()
     @Environment(\.scenePhase) private var voiceScene
-    @Environment(\.colorScheme) private var chatScheme
     @State private var voiceScreenVisible = false
     @FocusState private var composing: Bool
     @State private var showChatHistory = false
@@ -666,11 +665,20 @@ struct ChatScreen: View {
     @State private var mediaRequest: MediaRequest?
     @State private var showDesk = false
     @State private var showRecipes = false
-    private let accent = BoltAppearance.aqua
+    private let accent = BoltV4Palette.accent
 
     var body: some View {
         NavigationStack {
             VStack(alignment:.leading,spacing:12) {
+                Rectangle().fill(BoltV4Palette.border).frame(height: 1).accessibilityHidden(true)
+                if state.modelReplyPhase == .working {
+                    Label("Local intelligence", systemImage: "checkmark.shield.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(BoltV4Palette.success)
+                        .padding(.horizontal, 18)
+                        .accessibilityIdentifier("bolt-v4-local-inference")
+                }
+                secondaryChatActions
                 banner
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -709,18 +717,18 @@ struct ChatScreen: View {
                 connectionModeBar
                 workComposerBar
                 composer
+                Text("Private by design · Powered by open technology")
+                    .font(.caption2)
+                    .foregroundStyle(BoltV4Palette.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 18)
             }
-            .background {
-                if chatScheme == .dark {
-                    LinearGradient(colors: [BoltAppearance.deepTeal, BoltAppearance.ink],
-                                   startPoint: .topTrailing, endPoint: .bottomLeading)
-                        .ignoresSafeArea()
-                } else {
-                    Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
-                }
-            }
-            .navigationTitle("Bolt")
+            .background(BoltV4Palette.background.ignoresSafeArea())
+            .navigationTitle("Bolt v4")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(BoltV4Palette.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { composing = false; historyLimit = 8; showChatHistory = true } label: {
@@ -729,47 +737,25 @@ struct ChatScreen: View {
                     .accessibilityLabel("Chat history")
                     .accessibilityIdentifier("bolt-chat-history")
                 }
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "bolt.fill").foregroundStyle(accent).accessibilityHidden(true)
+                        Text("Bolt v4").font(.headline).foregroundStyle(BoltV4Palette.primary)
+                    }
+                    .accessibilityAddTraits(.isHeader)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         composing = false
                         voice.stop()
                         state.cancelVoiceTurn()
-                        showTemporaryChat = true
+                        state.newChat()
                     } label: {
-                        Text("Temporary").font(.subheadline.weight(.semibold))
+                        Image(systemName: "square.and.pencil")
                     }
-                    .accessibilityLabel("Temporary Chat")
-                    .accessibilityIdentifier("bolt-temporary-chat")
+                    .accessibilityLabel("New conversation")
+                    .accessibilityIdentifier("bolt-v4-new-conversation")
                     .disabled(state.busy || state.importing)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: startChatExport) { Image(systemName: "square.and.arrow.up") }
-                        .accessibilityLabel("Export chat")
-                        .accessibilityIdentifier("bolt-export-chat")
-                        .disabled(state.entries.isEmpty || state.busy)
-                }
-                ToolbarItem(placement:.topBarTrailing) {
-                    Menu {
-                        Button(network.mode == .auto ? "Switch to Offline" : "Switch to Auto",
-                               systemImage:network.mode == .auto ? "wifi.slash" : "wifi") {
-                            network.set(network.mode == .auto ? .offline : .auto)
-                        }
-                        Button("Import model",systemImage:"cpu") { openPicker(true) }
-                        Button("Import text files",systemImage:"doc.on.doc") { openPicker(false) }
-                        Button("Add sample file",systemImage:"folder.badge.plus",action:state.sample)
-                        Button("Virtual desk",systemImage:"terminal") { showDesk=true }
-                        Button("Tool recipes",systemImage:"tray.and.arrow.down") {showRecipes=true}
-                        Button("Quick model check",systemImage:"checkmark.circle") {state.checkModel(full:false)}
-                            .disabled(!state.hasModel || state.busy || state.importing)
-                        Button("Test all 35 tools",systemImage:"list.bullet.clipboard") {state.checkModel(full:true)}
-                            .disabled(!state.hasModel || state.busy || state.importing)
-                        Button("See tool list",systemImage:"wrench.and.screwdriver") { showTools=true }
-                        Button("Export chat", systemImage: "square.and.arrow.up", action: startChatExport)
-                            .disabled(state.entries.isEmpty || state.busy)
-                        Button("New chat",systemImage:"square.and.pencil") { state.newChat() }
-                    } label: { Image(systemName:"ellipsis.circle") }
-                    .accessibilityLabel("Tools and setup")
-                    .accessibilityIdentifier("bolt-setup-menu")
                 }
             }
             .navigationDestination(item: $workRoute) { route in
@@ -847,6 +833,49 @@ struct ChatScreen: View {
         }
     }
 
+    private var secondaryChatActions: some View {
+        HStack(spacing: 14) {
+            Spacer(minLength: 0)
+            Button {
+                composing = false
+                voice.stop()
+                state.cancelVoiceTurn()
+                showTemporaryChat = true
+            } label: {
+                Text("Temporary").font(.subheadline.weight(.semibold))
+            }
+            .accessibilityLabel("Temporary Chat")
+            .accessibilityIdentifier("bolt-temporary-chat")
+            .disabled(state.busy || state.importing)
+            Button(action: startChatExport) { Image(systemName: "square.and.arrow.up") }
+                .accessibilityLabel("Export chat")
+                .accessibilityIdentifier("bolt-export-chat")
+                .disabled(state.entries.isEmpty || state.busy)
+            Menu {
+                Button(network.mode == .auto ? "Switch to Offline" : "Switch to Auto",
+                       systemImage:network.mode == .auto ? "wifi.slash" : "wifi") {
+                    network.set(network.mode == .auto ? .offline : .auto)
+                }
+                Button("Import model",systemImage:"cpu") { openPicker(true) }
+                Button("Import text files",systemImage:"doc.on.doc") { openPicker(false) }
+                Button("Add sample file",systemImage:"folder.badge.plus",action:state.sample)
+                Button("Virtual desk",systemImage:"terminal") { showDesk=true }
+                Button("Tool recipes",systemImage:"tray.and.arrow.down") {showRecipes=true}
+                Button("Quick model check",systemImage:"checkmark.circle") {state.checkModel(full:false)}
+                    .disabled(!state.hasModel || state.busy || state.importing)
+                Button("Test all 35 tools",systemImage:"list.bullet.clipboard") {state.checkModel(full:true)}
+                    .disabled(!state.hasModel || state.busy || state.importing)
+                Button("See tool list",systemImage:"wrench.and.screwdriver") { showTools=true }
+                Button("Export chat", systemImage: "square.and.arrow.up", action: startChatExport)
+                    .disabled(state.entries.isEmpty || state.busy)
+                Button("New chat",systemImage:"square.and.pencil") { state.newChat() }
+            } label: { Image(systemName:"ellipsis.circle") }
+            .accessibilityLabel("Tools and setup")
+            .accessibilityIdentifier("bolt-setup-menu")
+        }
+        .padding(.horizontal, 18)
+    }
+
     private var banner: some View {
         VStack(alignment: .leading, spacing: 8) {
         HStack(alignment:.top,spacing:11) {
@@ -899,6 +928,16 @@ struct ChatScreen: View {
 
     private var intro: some View {
         VStack(alignment: .leading, spacing: 16) {
+            BoltV4Welcome { suggestion in
+                guard !state.busy, !state.importing, !voice.active else { return }
+                let draft = state.input.trimmingCharacters(in: .whitespacesAndNewlines)
+                if draft.isEmpty {
+                    state.input = suggestion.draft
+                } else if draft != suggestion.draft {
+                    state.input += "\n\n" + suggestion.draft
+                }
+                composing = true
+            }
             Label("BOLT WORKSPACE", systemImage: "bolt.circle.fill")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
             Text("What should we work on?")
@@ -1122,18 +1161,21 @@ struct ChatScreen: View {
     private var composer: some View {
         HStack(alignment:.bottom,spacing:10) {
             Button(action:toggleVoice) {
-                Image(systemName:voice.active ? "mic.slash.fill" : "mic.fill")
-                    .frame(width:35,height:44)
+                Image(systemName:voice.active ? "stop.fill" : "waveform")
+                    .font(.body.weight(.semibold))
+                    .frame(width:44,height:44)
+                    .background(accent, in: Circle())
+                    .foregroundStyle(BoltV4Palette.background)
             }
             .accessibilityLabel(voice.active ? "Stop voice conversation" : "Start offline voice conversation")
             .accessibilityIdentifier("bolt-voice-toggle")
             .disabled(!voice.active && (!state.hasModel || state.busy || state.importing))
-            TextField("Ask Bolt",text:$state.input,axis:.vertical)
+            TextField("Ask Bolt anything…",text:$state.input,axis:.vertical)
                 .accessibilityIdentifier("bolt-question")
                 .focused($composing)
                 .lineLimit(1...4)
                 .padding(12)
-                .background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
+                .background(BoltV4Palette.surface,in:RoundedRectangle(cornerRadius:16))
                 .disabled(voice.active || state.importing)
             Button {
                 composing = false
@@ -1690,7 +1732,7 @@ private struct BoltV3Home: View {
 }
 
 private struct BoltV3GeneralSettings: View {
-    @AppStorage("bolt.appearance.scheme") private var appearance = BoltV3AppearanceChoice.dark
+    @AppStorage("bolt.appearance.scheme") private var appearance = BoltV3AppearanceChoice.system
     @AppStorage("bolt.chat.largeText") private var largeChatText = BoltCandidateDefaults.largeChatText
 
     var body: some View {

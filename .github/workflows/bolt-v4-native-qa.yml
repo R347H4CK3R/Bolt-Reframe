@@ -1,0 +1,76 @@
+name: Bolt v4 native verification
+on:
+  push:
+    branches: [qa/bolt-v4-public-native]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bolt-v4-native-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    if: github.ref == 'refs/heads/qa/bolt-v4-public-native'
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          test "${sdk%%.*}" -ge 26
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          xcodegen --version
+      - name: Test inherited and v4 host contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/test-public-native-contracts.sh
+          python3 Tests/ReleaseChecks/test_bolt_v4_home_wiring.py
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          swiftc -swift-version 6 -parse-as-library Sources/BoltModelCatalogPolicy.swift Tests/ModelCatalogPolicyChecks.swift -o "$scratch/catalog"
+          "$scratch/catalog"
+      - name: Compile the unsigned ARM64 device app without a model
+        run: bash scripts/build-ipa.sh --compile-only
+      - name: Run welcome and privacy tests on an iOS 26 or newer Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf vendor/llama.xcframework
+          bash scripts/setup-simulator-framework.sh
+          xcodegen generate
+          udid="$(xcrun simctl list devices available --json | python3 -c '
+          import json, re, sys
+          preferred = ("iPhone 16 Plus", "iPhone 16", "iPhone 17")
+          options = []
+          for runtime, entries in json.load(sys.stdin)["devices"].items():
+              match = re.search(r"[.]iOS-(\d+)", runtime)
+              if not match or int(match.group(1)) < 26:
+                  continue
+              for d in entries:
+                  name = d["name"]
+                  if d.get("isAvailable") and name.startswith("iPhone"):
+                      rank = preferred.index(name) if name in preferred else len(preferred)
+                      options.append((rank, name, d["udid"]))
+          if not options:
+              sys.exit("No available iPhone simulator running iOS 26 or newer.")
+          print(min(options)[-1])
+          ')"
+          xcrun simctl boot "$udid" || xcrun simctl list devices booted | grep -F "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/v4-sim-derived" \
+            -resultBundlePath "$PWD/build/V4SimulatorTests.xcresult" -parallel-testing-enabled NO \
+            -only-testing:BoltConnectedUITests/BoltV4WelcomeUITests \
+            -only-testing:BoltConnectedUITests/BoltTemporaryChatUITests \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test

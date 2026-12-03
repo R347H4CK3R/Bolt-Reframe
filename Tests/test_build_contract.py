@@ -11,6 +11,18 @@ class BuildContract(unittest.TestCase):
         self.assertLess(build.index('xcodebuild -project'),build.index('./scripts/prepare-bundled-model.sh'))
         self.assertLess(build.index('compile-only" ]]'),build.index('./scripts/prepare-bundled-model.sh'))
 
+    def test_v4_platform_metadata_is_checked_in_both_packaging_paths(self):
+        spec = (ROOT / "project.yml").read_text()
+        build = (ROOT / "scripts/build-ipa.sh").read_text()
+        archive = (ROOT / "scripts/package-model-free-public-qa.sh").read_text()
+        for line in ('iOS: "26.0"', 'CFBundleDisplayName: Bolt v4',
+                     'MARKETING_VERSION: "4.0.0"', 'CURRENT_PROJECT_VERSION: "20"',
+                     'PRODUCT_BUNDLE_IDENTIFIER: com.nickel.boltreframe'):
+            self.assertIn(line, spec)
+        self.assertRegex(build, r"check_value minimum-ios .*MinimumOSVersion.* 26[.]0")
+        self.assertIn("'com.nickel.boltreframe','4.0.0','20','26.0'", archive)
+        self.assertIn("info['MinimumOSVersion']", archive)
+
     def test_model_resource_name_and_legacy_import_compatibility(self):
         name = 'BoltCore.gguf'
         store = (ROOT / 'Sources/Storage.swift').read_text()

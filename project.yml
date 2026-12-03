@@ -2,7 +2,7 @@ name: Bolt
 options:
   bundleIdPrefix: com.nickel
   deploymentTarget:
-    iOS: "18.0"
+    iOS: "26.0"
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -35,7 +35,7 @@ targets:
     info:
       path: build/generated/Bolt-Info.plist
       properties:
-        CFBundleDisplayName: Bolt
+        CFBundleDisplayName: Bolt v4
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
@@ -56,8 +56,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nickel.boltreframe
         PRODUCT_NAME: Bolt
-        MARKETING_VERSION: "3.0.0"
-        CURRENT_PROJECT_VERSION: "19"
+        MARKETING_VERSION: "4.0.0"
+        CURRENT_PROJECT_VERSION: "20"
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_OBJC_BRIDGING_HEADER: Native/OneKitBridge.h
