@@ -42,6 +42,7 @@ jobs:
           bash scripts/build-ipa.sh --compile-only
           cat build/native-compile.txt
       - name: Run the tested iPhone simulator entry points
+        id: simulator
         shell: bash
         run: |
           set -euo pipefail
@@ -73,6 +74,7 @@ jobs:
             -only-testing:BoltConnectedUITests/BoltSeparateWorkModeUITests \
             CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test
       - name: Verify read-only Office rendering with a private synthetic DOCX
+        if: ${{ !cancelled() && steps.simulator.outcome != 'skipped' }}
         shell: bash
         run: |
           set -euo pipefail

@@ -12,7 +12,7 @@ final class BoltSeparateWorkModeUITests: XCTestCase {
         let ordinary = app.descendants(matching: .any)["bolt-question"].firstMatch
         let workTitle = app.textFields["bolt-work-mode-title"]
         let temporary = app.descendants(matching: .any)["bolt-temporary-input"].firstMatch
-        let workTab = app.tabBars.buttons["Work"]
+        let openWork = app.buttons["bolt-open-work-mode"]
         let chatToken = "Synthetic ordinary draft"
         let workToken = "Synthetic independent task"
         let temporaryToken = "Synthetic temporary message"
@@ -20,11 +20,9 @@ final class BoltSeparateWorkModeUITests: XCTestCase {
         XCTAssertTrue(ordinary.waitForExistence(timeout: 20))
         ordinary.tap()
         ordinary.typeText(chatToken)
-        if !workTab.isHittable {
-            app.scrollViews["bolt-chat-transcript"].firstMatch.swipeDown()
-        }
-        XCTAssertTrue(workTab.isHittable, "Work tab must be available without submitting the ordinary draft")
-        workTab.tap()
+        XCTAssertTrue(openWork.waitForExistence(timeout: 10))
+        XCTAssertTrue(openWork.isHittable, "Open Work must remain available while composing a draft")
+        openWork.tap()
         XCTAssertTrue(workTitle.waitForExistence(timeout: 15))
         XCTAssertNotEqual(workTitle.value as? String, chatToken)
         workTitle.tap()
@@ -43,7 +41,7 @@ final class BoltSeparateWorkModeUITests: XCTestCase {
         app.buttons["bolt-temporary-done"].tap()
         XCTAssertEqual(ordinary.value as? String, chatToken)
 
-        workTab.tap()
+        openWork.tap()
         XCTAssertTrue(workTitle.waitForExistence(timeout: 10))
         XCTAssertEqual(workTitle.value as? String, workToken, "An unsaved Work draft must survive a mode switch")
         app.buttons["bolt-work-mode-save"].tap()
@@ -58,7 +56,7 @@ final class BoltSeparateWorkModeUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(ordinary.waitForExistence(timeout: 15))
         XCTAssertNotEqual(ordinary.value as? String, workToken, "The saved Work draft must not be injected into ordinary Chat on launch")
-        workTab.tap()
+        openWork.tap()
         XCTAssertTrue(workTitle.waitForExistence(timeout: 10))
         XCTAssertEqual(workTitle.value as? String, workToken, "Explicitly saved Work draft must survive process termination")
     }

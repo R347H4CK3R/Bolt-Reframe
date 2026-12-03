@@ -37,7 +37,7 @@ struct BoltApp: App {
                 BoltV3Home(openChat: { tab = .assistant }, openDesk: { showRootDesk = true },
                            openMore: { tab = .toolbox })
                     .tabItem { Label("Home", systemImage: "house") }.tag(BoltTab.home)
-                ChatScreen(openWorkspace: { showRootDesk = true })
+                ChatScreen(openWorkspace: { showRootDesk = true }, openWork: { tab = .work })
                     .tabItem { Label("Bolt", systemImage: "bolt.fill") }.tag(BoltTab.assistant)
                 BoltWorkScreen(draft: $workDraft, didLoad: $hasLoadedWorkDraft, openChat: { tab = .assistant })
                     .tabItem { Label("Work", systemImage: "briefcase") }.tag(BoltTab.work)
@@ -601,8 +601,12 @@ private final class ChatState: ObservableObject {
 
 struct ChatScreen: View {
     private let openWorkspace: () -> Void
+    private let openWork: (() -> Void)?
 
-    init(openWorkspace: @escaping () -> Void = {}) { self.openWorkspace = openWorkspace }
+    init(openWorkspace: @escaping () -> Void = {}, openWork: (() -> Void)? = nil) {
+        self.openWorkspace = openWorkspace
+        self.openWork = openWork
+    }
     @AppStorage("bolt.chat.largeText") private var largeChatText = BoltCandidateDefaults.largeChatText
     @AppStorage("bolt.search.includeAdultResults") private var includeAdultWebResults = false
     @Environment(\.openURL) private var openWebURL
@@ -848,13 +852,22 @@ struct ChatScreen: View {
         .padding(.horizontal,18)
         .accessibilityElement(children:.combine)
         .accessibilityIdentifier("bolt-status-card")
-            Button(network.mode == .auto ? "Switch to Offline" : "Switch to Auto",
-                   systemImage: network.mode == .auto ? "wifi.slash" : "wifi") {
-                network.set(network.mode == .auto ? .offline : .auto)
+            HStack(spacing: 8) {
+                Button(network.mode == .auto ? "Switch to Offline" : "Switch to Auto",
+                       systemImage: network.mode == .auto ? "wifi.slash" : "wifi") {
+                    network.set(network.mode == .auto ? .offline : .auto)
+                }
+                .accessibilityIdentifier("bolt-connection-toggle")
+                if let openWork {
+                    Button("Open Work", systemImage: "briefcase") {
+                        composing = false
+                        openWork()
+                    }
+                    .accessibilityIdentifier("bolt-open-work-mode")
+                }
             }
             .font(.footnote)
             .buttonStyle(.bordered)
-            .accessibilityIdentifier("bolt-connection-toggle")
             .padding(.horizontal,18)
         }
     }
