@@ -679,26 +679,31 @@ struct ChatScreen: View {
                         .accessibilityIdentifier("bolt-v4-local-inference")
                 }
                 secondaryChatActions
-                banner
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment:.leading,spacing:15) {
-                            if state.entries.isEmpty {
-                                intro
+                GeometryReader { viewport in
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 15) {
+                                // Status can grow with Dynamic Type; it belongs inside the
+                                // scroller instead of reducing the transcript's viewport.
+                                banner
+                                if state.entries.isEmpty {
+                                    intro
+                                }
+                                ForEach(state.entries) { item in
+                                    message(item)
+                                }
+                                if state.busy { ProgressView(state.modelReplyPhase?.label ?? "Generating on this iPhone").tint(accent) }
+                                if let issue = state.historyIssue { Label(issue, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.orange) }
+                                Color.clear.frame(height: 1).id("latest")
                             }
-                            ForEach(state.entries) { item in
-                                message(item)
-                            }
-                            if state.busy { ProgressView(state.modelReplyPhase?.label ?? "Generating on this iPhone").tint(accent) }
-                            if let issue = state.historyIssue { Label(issue, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.orange) }
-                            Color.clear.frame(height:1).id("latest")
+                            .frame(width: max(0, viewport.size.width - 36), alignment: .leading)
+                            .frame(width: viewport.size.width)
                         }
-                        .padding(.horizontal,18)
+                        .accessibilityIdentifier("bolt-chat-transcript")
+                        .scrollBounceBehavior(.always, axes: .vertical)
+                        .scrollDismissesKeyboard(.interactively)
+                        .onChange(of: state.entries.count) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
                     }
-                    .accessibilityIdentifier("bolt-chat-transcript")
-                    .scrollBounceBehavior(.always, axes: .vertical)
-                    .scrollDismissesKeyboard(.interactively)
-                    .onChange(of:state.entries.count) { _,_ in proxy.scrollTo("latest",anchor:.bottom) }
                 }
                 HStack {
                     Text(voice.status).font(.caption).foregroundStyle(.secondary)
@@ -970,7 +975,12 @@ struct ChatScreen: View {
                            startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 26)
         )
-        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.white.opacity(0.10)) }
+        .overlay {
+            RoundedRectangle(cornerRadius: 26)
+                .strokeBorder(.white.opacity(0.10))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private var workComposerBar: some View {

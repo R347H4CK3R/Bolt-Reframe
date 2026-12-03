@@ -19,7 +19,9 @@ final class BoltV4WelcomeUITests: XCTestCase {
             transcript.swipeUp()
         }
         if !research.exists || !research.isHittable {
-            let hierarchy = XCTAttachment(string: transcript.debugDescription)
+            let frames = "app=\(app.frame), transcript=\(transcript.frame), research=\(research.frame)"
+            print("Welcome hit-test failed: \(frames)")
+            let hierarchy = XCTAttachment(string: frames + "\n" + transcript.debugDescription)
             hierarchy.name = "Welcome transcript accessibility hierarchy"
             hierarchy.lifetime = .keepAlways
             add(hierarchy)
