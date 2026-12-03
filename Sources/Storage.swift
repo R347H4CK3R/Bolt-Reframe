@@ -35,7 +35,25 @@ enum Storage {
         return DeskCore(folder:dir)
     }
 
+    static func recoverInterruptedModelImports() {
+        BoltModelImportGate.exclusive {
+            guard let support = try? FileManager.default.url(
+                for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
+            ) else { return }
+            let root = support.appendingPathComponent("Bolt", isDirectory: true)
+            guard let kind = try? root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  kind.isDirectory == true, kind.isSymbolicLink == false else { return }
+            BoltModelImportGate.discardInterruptedStages(in: root)
+        }
+    }
+
     static func importModel(_ provided: URL) throws {
+        try BoltModelImportGate.exclusive {
+            try importModelExclusively(provided)
+        }
+    }
+
+    private static func importModelExclusively(_ provided: URL) throws {
         let access = provided.startAccessingSecurityScopedResource()
         defer { if access { provided.stopAccessingSecurityScopedResource() } }
         guard provided.pathExtension.lowercased()=="gguf" else { throw OneKitError.message("Choose a .gguf file.") }

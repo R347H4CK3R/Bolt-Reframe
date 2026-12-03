@@ -92,6 +92,34 @@ jobs:
             CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test-without-building \
             | tee build/office-fixture-tests.log
           grep -E "testReadOnlyOfficePreviewDisplaysNativeFixtureOffline.*passed" build/office-fixture-tests.log
+      - name: Verify cold-launch cleanup using a disposable iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$(head -n 1 build/simulator-device.txt)"
+          python3 - "$baseline" <<'PY_SIM' > build/recovery-simulator-profile.txt
+          import json, re, sys
+          devices = json.load(open("build/simdevices.json"))["devices"]
+          for runtime, entries in devices.items():
+              for device in entries:
+                  if device["udid"] == sys.argv[1]:
+                      kind = device["deviceTypeIdentifier"]
+                      for value in (kind, runtime):
+                          assert re.fullmatch(r"[A-Za-z0-9.-]+", value)
+                      print(kind)
+                      print(runtime)
+                      sys.exit(0)
+          sys.exit("Missing original Simulator device type")
+          PY_SIM
+          kind="$(sed -n '1p' build/recovery-simulator-profile.txt)"
+          runtime="$(sed -n '2p' build/recovery-simulator-profile.txt)"
+          [[ -n "$kind" && -n "$runtime" ]]
+          qa="$(xcrun simctl create 'Bolt Synthetic Model Import QA' "$kind" "$runtime")"
+          trap 'xcrun simctl shutdown "$qa" >/dev/null 2>&1 || true; xcrun simctl delete "$qa" >/dev/null 2>&1 || true' EXIT
+          xcrun simctl boot "$qa"
+          xcrun simctl bootstatus "$qa" -b
+          app="$PWD/build/sim-derived/Build/Products/Debug-iphonesimulator/Bolt.app"
+          bash Tests/ReleaseChecks/test_model_import_cold_launch.sh "$qa" "$app"
       - name: Construct a strictly bounded unsigned QA archive
         if: github.event_name == 'push' || inputs.retain_small_qa_archive
         shell: bash

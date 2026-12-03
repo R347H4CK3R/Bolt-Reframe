@@ -68,10 +68,17 @@ int32_t ok_tool_manifest(OKModel model, char *out, int32_t capacity) {
 }
 
 int32_t ok_prompt_begin(OKModel model, const char *utf8, int32_t limit, const char *grammar) {
+    return ok_prompt_begin_cancellable(model, utf8, limit, grammar, nullptr);
+}
+
+int32_t ok_prompt_begin_cancellable(OKModel model, const char *utf8, int32_t limit,
+                                    const char *grammar, OKShouldCancel should_cancel) {
     auto *s = static_cast<Session *>(model);
     if (!s || !utf8 || limit < 1 || limit > 480) return -1;
     size_t nbytes = std::strlen(utf8);
     if (nbytes < 1 || nbytes > 24000) return -2;
+    s->remaining = 0;
+    if (should_cancel && should_cancel()) return -5;
     std::vector<llama_token> input(2048);
     llama_memory_clear(llama_get_memory(s->context), true);
     if (s->sampler) llama_sampler_free(s->sampler);
@@ -87,14 +94,15 @@ int32_t ok_prompt_begin(OKModel model, const char *utf8, int32_t limit, const ch
         s->sampler = llama_sampler_init_greedy();
         if (!s->sampler) return -4;
     }
-    s->remaining = 0;
     const int32_t n = llama_tokenize(s->vocab, utf8, static_cast<int32_t>(nbytes),
                                      input.data(), static_cast<int32_t>(input.size()), false, true);
     if (n < 1 || n + limit >= static_cast<int32_t>(llama_n_ctx(s->context))) return -2;
     for (int32_t i = 0; i < n; i += 96) {
+        if (should_cancel && should_cancel()) return -5;
         auto chunk = llama_batch_get_one(input.data() + i, std::min<int32_t>(96, n-i));
         if (llama_decode(s->context, chunk) != 0) return -3;
     }
+    if (should_cancel && should_cancel()) return -5;
     s->remaining = limit;
     return n;
 }

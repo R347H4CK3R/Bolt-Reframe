@@ -120,10 +120,21 @@ actor LocalModel {
     }
 
     private func generate(_ prompt: String, using native: NativeHandle, grammar: String?, maxTokens: Int32 = 320) throws -> String {
-        let start = prompt.withCString { p in
-            if let grammar { return grammar.withCString { g in ok_prompt_begin(native.pointer,p,maxTokens,g) } }
-            return ok_prompt_begin(native.pointer,p,maxTokens,nil)
+        try Task.checkCancellation()
+        // The synchronous native bridge calls this between prefill batches.
+        let shouldCancel: @convention(c) () -> Int32 = {
+            Task<Never, Never>.isCancelled ? 1 : 0
         }
+        let start = prompt.withCString { p in
+            if let grammar {
+                return grammar.withCString { g in
+                    ok_prompt_begin_cancellable(native.pointer, p, maxTokens, g, shouldCancel)
+                }
+            }
+            return ok_prompt_begin_cancellable(native.pointer, p, maxTokens, nil, shouldCancel)
+        }
+        if start == -5 { throw CancellationError() }
+        try Task.checkCancellation()
         guard start > 0 else {
             throw OneKitError.message(start == -2 ? "That request is too long for this phone’s model window. Try a shorter one." : "The model could not process the prompt.")
         }

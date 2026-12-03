@@ -29,6 +29,7 @@ struct BoltApp: App {
 
     init() {
         BoltTemporaryWorkspace.discardInterruptedTurns()
+        Storage.recoverInterruptedModelImports()
     }
 
     var body: some Scene {

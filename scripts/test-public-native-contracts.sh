@@ -37,3 +37,5 @@ python3 Tests/ReleaseChecks/make_space_office_fixture.py "$stage/BoltOfficeFixtu
 swiftc -swift-version 6 -parse-as-library Sources/BoltSpaceFileStore.swift Tests/ReleaseChecks/BoltSpaceOfficeRecoveryChecks.swift -o "$stage/office"
 "$stage/office" "$stage/BoltOfficeFixture.docx"
 python3 Tests/ReleaseChecks/test_chat_work_shortcut.py
+python3 Tests/ReleaseChecks/test_prefill_cancel_bridge.py "$PWD"
+bash -n Tests/ReleaseChecks/test_model_import_cold_launch.sh
