@@ -18,9 +18,7 @@ final class BoltReferenceWorkComposerUITests: XCTestCase {
 
         func openWorkRoute(_ identifier: String) {
             let button = app.buttons[identifier].firstMatch
-            if !button.isHittable && app.keyboards.firstMatch.exists {
-                app.scrollViews["bolt-chat-transcript"].firstMatch.swipeDown()
-            }
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "\(identifier) is missing from the Work composer")
             XCTAssertTrue(button.isHittable, "\(identifier) should be reachable while a draft exists")
             button.tap()
         }

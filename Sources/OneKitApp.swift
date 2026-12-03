@@ -612,6 +612,8 @@ struct ChatScreen: View {
     @FocusState private var composing: Bool
     @State private var showChatHistory = false
     @State private var showTemporaryChat = false
+    private enum WorkRoute: Hashable { case projects, plugins }
+    @State private var workRoute: WorkRoute?
     private struct ActionPresentation: Identifiable {
         let id = UUID()
         let action: BoltChatAction
@@ -672,6 +674,7 @@ struct ChatScreen: View {
                 }
                 .padding(.horizontal,18)
                 connectionModeBar
+                workComposerBar
                 composer
             }
             .background {
@@ -734,6 +737,15 @@ struct ChatScreen: View {
                     } label: { Image(systemName:"ellipsis.circle") }
                     .accessibilityLabel("Tools and setup")
                     .accessibilityIdentifier("bolt-setup-menu")
+                }
+            }
+            .navigationDestination(item: $workRoute) { route in
+                switch route {
+                case .projects:
+                    BoltV3StarterScreen(title: "Project brief", help: "Draft the scope, tasks, and next steps. Save or share your draft when ready.")
+                        .navigationBarTitleDisplayMode(.inline)
+                case .plugins:
+                    BoltSkillsScreen()
                 }
             }
         }
@@ -854,10 +866,6 @@ struct ChatScreen: View {
             Text("Talk it through, check a public source, or use your notes and tools in Desk.")
                 .font(.body).foregroundStyle(.secondary)
             Divider()
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { workComposerShortcuts }
-                VStack(alignment: .leading, spacing: 8) { workComposerShortcuts }
-            }
             Button("Open Virtual Desk", systemImage: "terminal", action: openWorkspace)
                 .tint(accent).buttonStyle(.borderedProminent).controlSize(.large)
                 .accessibilityIdentifier("bolt-open-desk")
@@ -884,24 +892,30 @@ struct ChatScreen: View {
         .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.white.opacity(0.10)) }
     }
 
-    @ViewBuilder private var workComposerShortcuts: some View {
-        NavigationLink {
-            BoltV3StarterScreen(title: "Project brief", help: "Draft the scope, tasks, and next steps. Save or share your draft when ready.")
-        } label: {
-            Label("Projects", systemImage: "folder")
-        }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("bolt-work-projects")
-        Button("Files", systemImage: "doc.on.doc", action: openWorkspace)
+    private var workComposerBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                Button("Projects", systemImage: "folder") {
+                    composing = false
+                    workRoute = .projects
+                }
+                .accessibilityIdentifier("bolt-work-projects")
+                Button("Files", systemImage: "doc.on.doc") {
+                    composing = false
+                    openWorkspace()
+                }
+                .accessibilityIdentifier("bolt-work-files")
+                Button("Plugins", systemImage: "puzzlepiece.extension") {
+                    composing = false
+                    workRoute = .plugins
+                }
+                .accessibilityIdentifier("bolt-work-plugins")
+            }
             .buttonStyle(.bordered)
-            .accessibilityIdentifier("bolt-work-files")
-        NavigationLink {
-            BoltSkillsScreen()
-        } label: {
-            Label("Plugins", systemImage: "puzzlepiece.extension")
+            .padding(.horizontal, 18)
         }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("bolt-work-plugins")
+        .scrollIndicators(.hidden)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func quickAction(_ action: BoltChatAction, prompt: String = "") -> some View {
@@ -1423,6 +1437,7 @@ private struct BoltV3ReferenceHub: View {
                             .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
                             .padding(12)
                             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                            .contentShape(Rectangle())
                             .accessibilityElement(children: .combine)
                         }
                         .buttonStyle(.plain)

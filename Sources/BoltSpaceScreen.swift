@@ -86,6 +86,7 @@ struct BoltSpaceScreen: View {
             }
         }
         .navigationTitle("Space")
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search local items")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -93,6 +94,7 @@ struct BoltSpaceScreen: View {
                        systemImage: showsGrid ? "list.bullet" : "square.grid.2x2") {
                     showsGrid.toggle()
                 }
+                .accessibilityLabel(showsGrid ? "List view" : "Grid view")
                 .accessibilityIdentifier("bolt-space-layout")
             }
         }
@@ -115,6 +117,7 @@ struct BoltSpaceScreen: View {
                 Image(systemName: entry.kind.icon)
             }
         }
+        .accessibilityIdentifier("bolt-space-item-\(entry.id)")
     }
 
     private func load() {

@@ -28,17 +28,21 @@ final class BoltSpaceLibraryUITests: XCTestCase {
         app.launch()
 
         app.tabBars.buttons["More"].tap()
-        let space = app.descendants(matching: .any)["bolt-v3-space"].firstMatch
+        let space = app.buttons["bolt-v3-space"].firstMatch
         XCTAssertTrue(space.waitForExistence(timeout: 10))
+        XCTAssertTrue(space.isHittable, "The Space tile must be tappable.")
         space.tap()
-        XCTAssertTrue(app.navigationBars["Space"].waitForExistence(timeout: 10))
-        let entry = app.staticTexts[name].firstMatch
+        let layout = app.buttons["bolt-space-layout"].firstMatch
+        XCTAssertTrue(layout.waitForExistence(timeout: 10), "The Space tile did not open the library. UI: \(app.debugDescription)")
+        let entry = app.descendants(matching: .any)["bolt-space-item-Notes:\(name)"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
         app.buttons["Text files"].tap()
         XCTAssertFalse(entry.exists)
         app.buttons["Notes"].tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        app.buttons["bolt-space-layout"].tap()
+        layout.tap()
+        let grid = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "List view"), object: layout)
+        XCTAssertEqual(XCTWaiter.wait(for: [grid], timeout: 5), .completed, "Must actually switch to grid")
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
         entry.tap()
         XCTAssertTrue(app.staticTexts[payload].waitForExistence(timeout: 10))
