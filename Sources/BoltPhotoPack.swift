@@ -9,6 +9,12 @@ struct BoltPhotoPack: Sendable {
     let root: URL
     let unet: UNet
 
+    static func bundled(inResourceDirectory resources: URL? = Bundle.main.resourceURL) -> Self? {
+        guard let resources, resources.isFileURL else { return nil }
+        let candidate = resources.appendingPathComponent("BoltImagePack", isDirectory: true)
+        return try? inspect(candidate)
+    }
+
     static func inspect(_ root: URL) throws -> Self {
         let fm = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]

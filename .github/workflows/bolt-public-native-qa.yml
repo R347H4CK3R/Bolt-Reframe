@@ -1,0 +1,87 @@
+name: Bolt iPhone native QA
+on:
+  push:
+    branches: [qa/bolt-3-public-native]
+    paths: ['Sources/**', 'Tests/**', 'UITests/**', 'ModelPack/**', 'Native/**', 'AppAssets.xcassets/**', 'scripts/**', 'project.yml', '.github/workflows/bolt-public-native-qa.yml']
+  workflow_dispatch:
+    inputs:
+      retain_small_qa_archive:
+        description: 'Upload one model-free QA IPA for one day (only with approved free storage)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: bolt-iphone-native-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  iphone:
+    if: github.ref == 'refs/heads/qa/bolt-3-public-native'
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run portable and native host acceptance
+        shell: bash
+        run: bash scripts/test-public-native-contracts.sh
+      - name: Prepare native toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          xcodegen --version
+      - name: Build exact native ARM64 candidate without model download
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build-ipa.sh --compile-only
+          cat build/native-compile.txt
+      - name: Run the tested iPhone simulator entry points
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf vendor/llama.xcframework
+          bash scripts/setup-simulator-framework.sh
+          xcodegen generate
+          xcrun simctl list devices available --json > build/simdevices.json
+          python3 - <<'PY' > build/simulator-device.txt
+          import json
+          preferences={'iPhone 16 Plus':0,'iPhone 16':1,'iPhone 17':2,'iPhone 16 Pro':3}
+          runtimes=json.load(open('build/simdevices.json'))['devices']
+          phones=[x for runtime,entries in runtimes.items() if '.iOS-' in runtime for x in entries if x.get('isAvailable') and x['name'].startswith('iPhone')]
+          assert phones, 'No available iPhone simulator.'
+          picked=min(phones,key=lambda x:(preferences.get(x['name'],9),x['name'],x['udid']))
+          print(picked['udid'])
+          print(picked['name'])
+          PY
+          udid="$(head -n 1 build/simulator-device.txt)"
+          tail -n 1 build/simulator-device.txt
+          xcrun simctl boot "$udid" || xcrun simctl list devices booted | grep -F "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/build/sim-derived" \
+            -resultBundlePath "$PWD/build/SimulatorTests.xcresult" -parallel-testing-enabled NO \
+            -only-testing:BoltConnectedUITests/BoltTemporaryChatUITests \
+            -only-testing:BoltConnectedUITests/BoltReferenceWorkComposerUITests \
+            -only-testing:BoltConnectedUITests/BoltSpaceLibraryUITests \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test
+      - name: Construct a strictly bounded unsigned QA archive
+        if: github.event_name == 'push' || inputs.retain_small_qa_archive
+        shell: bash
+        run: bash scripts/package-model-free-public-qa.sh
+      - name: Retain only the small model-free QA archive and digest
+        if: github.event_name == 'push' || inputs.retain_small_qa_archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Bolt-iPhone-unsigned-model-free-QA
+          path: |
+            build/public-qa/Bolt-iPhone-unsigned-model-free-QA.ipa
+            build/public-qa/Bolt-iPhone-unsigned-model-free-QA.ipa.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1

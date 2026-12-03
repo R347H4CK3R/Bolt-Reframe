@@ -57,11 +57,15 @@ actor LocalModel {
         let conversation = BoltModelConversation(system: system, input: input, prior: prior, memories: memories)
         var base = try conversation.initial()
         var trace: [ToolEvent] = []
+        var toolTurn = BoltToolTurn()
         for round in 0..<3 {
             try Task.checkCancellation()
             let response = try generate(base+"<|im_start|>assistant\n",using:native,
                                         grammar:round==0 ? pack.grammarForExplicitCall(input) : nil)
             if let call = ToolCall.parse(response) {
+                guard toolTurn.claim(call) else {
+                    return ModelReply(text:"I stopped because the model repeated a tool request. The results already collected are below.",trace:trace,embeddedToolCount:embedded)
+                }
                 let out: String
                 let ok: Bool
                 do { out = String(try tools.run(call).prefix(1300));ok = true }
@@ -77,11 +81,11 @@ actor LocalModel {
     }
 
     // Synchronous actor-isolated operation: chat and drafts cannot load Qwen until photo cleanup returns.
-    func studioPhoto(folder: URL, prompt: String, seed: UInt32,
+    func studioPhoto(folder: URL, options: BoltPhotoOptions,
                      progress: @Sendable (Int, Int) -> Void) throws -> Data {
         try Task.checkCancellation()
         unload()
-        return try BoltNativePhoto.makePNG(folder: folder, text: prompt, seed: seed, progress: progress)
+        return try BoltNativePhoto.makePNG(folder: folder, options: options, progress: progress)
     }
 
     func studioDraft(_ request: BoltStudioDraft, file: URL) throws -> String {

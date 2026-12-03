@@ -1,7 +1,9 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct BoltToolFinder: View {
     var fetchSuggestedPack = false
+    @State private var showPackImport = false
     @State private var pack: ToolPresetPack?
     @State private var packMessage = "Five presets for the tools already in Bolt."
     @State private var packTask: Task<Void, Never>?
@@ -69,6 +71,8 @@ struct BoltToolFinder: View {
                     } else {
                         Button("Get verified presets", systemImage: "arrow.down.circle") { getPack() }
                             .disabled(network.mode == .offline || packTask != nil)
+                        Button("Import verified pack from Files", systemImage: "folder") { showPackImport = true }
+                            .disabled(packTask != nil)
                     }
                 }
                 Section("Add a recipe, not executable code") {
@@ -91,9 +95,13 @@ struct BoltToolFinder: View {
             .alert("Use this tool in chat", isPresented: Binding(get: { selectedTool != nil }, set: { if !$0 { selectedTool = nil } })) {
                 Button("OK", role: .cancel) { selectedTool = nil }
             } message: {
-                Text("Ask Bolt: Use \(selectedTool ?? "this tool") to…")
+                Text(selectedTool.flatMap(BoltQuickTool.usage(for:)) ?? "Ask Bolt: Use \(selectedTool ?? "this tool") to…")
             }
             .sheet(isPresented: $showRecipes) { RecipeScreen() }
+            .fileImporter(isPresented:$showPackImport, allowedContentTypes:[.json]) { result in
+                do { try importPack(result.get()) }
+                catch { packMessage = "This is not the reviewed Quick Text Tools pack. Nothing was installed." }
+            }
             .onAppear {
                 loadPack()
                 if fetchSuggestedPack && filter.isEmpty { filter = "quick text tools" }
@@ -117,6 +125,26 @@ struct BoltToolFinder: View {
         packMessage = "Verified and saved on this iPhone. These presets work offline."
     }
 
+    private func importPack(_ url: URL) throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let info = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true,
+              let size=info.fileSize, (1...CapabilityRouter.maximumPackBytes).contains(size)
+        else { throw CapabilityRouter.PackError.denied }
+        let file = try FileHandle(forReadingFrom:url)
+        defer { try? file.close() }
+        let bytes = try file.read(upToCount:CapabilityRouter.maximumPackBytes + 1) ?? Data()
+        try installVerifiedPack(bytes)
+    }
+
+    private func installVerifiedPack(_ bytes: Data) throws {
+        let loaded = try Self.router.verifyPack(bytes, source: Self.packSource)
+        try bytes.write(to:localPack(), options:[.atomic,.completeFileProtection])
+        pack = loaded
+        packMessage = "Verified and saved on this iPhone. These presets work offline."
+    }
+
     private func getPack() {
         guard network.mode == .auto, packTask == nil else { return }
         packMessage = "Checking the approved preset pack…"
@@ -130,10 +158,7 @@ struct BoltToolFinder: View {
                     .fetchApprovedPack(Self.packID, allowsNetwork: true)
                 try Task.checkCancellation()
                 guard packAttempt == attempt, network.mode == .auto, network.generation == id else { return }
-                let loaded = try Self.router.verifyPack(bytes, source: Self.packSource)
-                try bytes.write(to: localPack(), options: [.atomic, .completeFileProtection])
-                pack = loaded
-                packMessage = "Verified and saved on this iPhone. These presets work offline."
+                try installVerifiedPack(bytes)
             } catch is CancellationError {
                 if packAttempt == attempt, network.generation == id { packMessage = "Download stopped." }
             } catch {

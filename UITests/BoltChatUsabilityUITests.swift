@@ -2,6 +2,141 @@ import XCTest
 
 @MainActor
 final class BoltChatUsabilityUITests: XCTestCase {
+    func testSwitchingOfflineWhileSearchingDiscardsTheWebReply() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--bolt-ephemeral-chat", "--bolt-wiki-delayed-fixture", "-bolt.connection.mode", "auto"]
+        app.launch()
+        let input = app.descendants(matching:.any)["bolt-question"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout:15))
+        input.tap()
+        input.typeText("Synthetic lighthouse")
+        let search = app.buttons["bolt-research-action"]
+        search.tap()
+        XCTAssertTrue(app.staticTexts["bolt-active-search-status"].waitForExistence(timeout:2))
+        app.buttons["bolt-mode-offline"].tap()
+        let stopped = app.staticTexts.containing(NSPredicate(format:"label CONTAINS %@", "Search stopped. No web result was used.")).firstMatch
+        XCTAssertTrue(stopped.waitForExistence(timeout:9))
+        XCTAssertEqual(input.value as? String,"Synthetic lighthouse","A canceled search restores the question to the composer")
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format:"label CONTAINS %@", "Delayed fixture only")).firstMatch.exists)
+        XCTAssertFalse(search.isEnabled)
+        XCTAssertTrue(app.staticTexts["bolt-mode-current"].label.contains("Offline is on"))
+    }
+
+    func testSwitchingOfflineRestoresCanceledReleaseQuestion() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--bolt-ephemeral-chat", "--bolt-release-delayed-fixture", "-bolt.connection.mode", "auto"]
+        app.launch()
+        let input = app.descendants(matching:.any)["bolt-question"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout:15))
+        input.tap()
+        let query = "latest GitHub release hashicorp/terraform"
+        input.typeText(query)
+        let search = app.buttons["bolt-research-action"]
+        search.tap()
+        XCTAssertTrue(app.staticTexts["bolt-active-search-status"].waitForExistence(timeout:3))
+        app.buttons["bolt-mode-offline"].tap()
+        let stopped = app.staticTexts.containing(NSPredicate(format:"label CONTAINS %@", "Release check stopped. No web result was used.")).firstMatch
+        XCTAssertTrue(stopped.waitForExistence(timeout:6))
+        XCTAssertEqual(input.value as? String,query)
+        XCTAssertFalse(search.isEnabled)
+        XCTAssertTrue(app.staticTexts["bolt-mode-current"].label.contains("Offline is on"))
+    }
+
+    func testNoConnectionExplainsSearchAndSendStillAnswersLocally() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--bolt-ephemeral-chat", "--bolt-wiki-no-connection-fixture", "-bolt.connection.mode", "auto",
+                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+        app.launch()
+        let input = app.descendants(matching:.any)["bolt-question"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout:15))
+        input.tap()
+        input.typeText("Synthetic lighthouse")
+        let search = app.buttons["bolt-research-action"]
+        XCTAssertTrue(search.isHittable)
+        XCTAssertTrue(app.buttons["Send message"].isHittable)
+        search.tap()
+        let failure = app.staticTexts.containing(NSPredicate(format:"label CONTAINS %@", "Internet unavailable or Wikipedia couldn’t be reached.")).firstMatch
+        XCTAssertTrue(failure.waitForExistence(timeout:30))
+        input.tap()
+        input.typeText("What mode are you in?")
+        app.buttons["Send message"].tap()
+        let local = app.staticTexts.containing(NSPredicate(format:"label BEGINSWITH %@", "You are in Auto mode.")).firstMatch
+        XCTAssertTrue(local.waitForExistence(timeout:15))
+    }
+
+    func testAnswerOriginsAndVisibleActions() {
+        let app = XCUIApplication()
+        app.launchArguments.append("--bolt-ephemeral-chat")
+        app.launch()
+        let offline = app.buttons["bolt-mode-offline"]
+        XCTAssertTrue(offline.waitForExistence(timeout:15))
+        let search = app.buttons["bolt-research-action"]
+        let composer = app.descendants(matching:.any)["bolt-question"].firstMatch
+        offline.tap()
+        XCTAssertTrue(search.exists)
+        composer.tap()
+        composer.typeText("What mode are you in?")
+        XCTAssertFalse(search.isEnabled)
+        app.buttons["Send message"].tap()
+        let local = app.staticTexts.matching(identifier:"bolt-answer-origin").matching(NSPredicate(format:"label CONTAINS %@", "On this iPhone")).firstMatch
+        XCTAssertTrue(local.waitForExistence(timeout:8))
+        app.buttons["bolt-mode-online"].tap()
+        composer.tap()
+        composer.typeText("What is a lighthouse?")
+        XCTAssertTrue(search.isEnabled, "Auto exposes a distinct explicit web action without sending the draft")
+    }
+
+    func testComposerModeShowsActualStateAndStaysVisibleInChat() {
+        let app = XCUIApplication()
+        app.launchArguments.append("--bolt-ephemeral-chat")
+        app.launch()
+        let offline = app.buttons["bolt-mode-offline"]
+        XCTAssertTrue(offline.waitForExistence(timeout: 15))
+        let auto = app.buttons["bolt-mode-online"]
+        let status = app.staticTexts["bolt-mode-current"]
+        let composer = app.descendants(matching: .any)["bolt-question"].firstMatch
+        offline.tap()
+        XCTAssertTrue(status.label.contains("No internet requests"))
+        composer.tap()
+        composer.typeText("How do I exit offline mode?")
+        app.buttons["Send message"].tap()
+        let offlineReply = app.staticTexts.containing(NSPredicate(format:"label BEGINSWITH %@", "You are in Offline mode.")).firstMatch
+        XCTAssertTrue(offlineReply.waitForExistence(timeout:8))
+        XCTAssertTrue(offlineReply.label.contains("Tap Auto above the message box"))
+        XCTAssertTrue(status.label.contains("No internet requests"), "Help must not change modes automatically")
+        XCTAssertTrue(auto.isHittable)
+        auto.tap()
+        XCTAssertTrue(status.label.contains("Auto is on"))
+        composer.tap()
+        composer.typeText("Are you in auto mode?")
+        app.buttons["Send message"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label BEGINSWITH %@", "You are in Auto mode.")).firstMatch.waitForExistence(timeout:8))
+        XCTAssertTrue(offline.isHittable)
+    }
+
+    func testYouTubeGuidanceClarifiesYtDlpWithoutClaimingExecution() {
+        let app = XCUIApplication()
+        app.launchArguments.append("--bolt-ephemeral-chat")
+        app.launch()
+        let toggle = app.buttons["bolt-connection-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 15))
+        if toggle.label == "Switch to Offline" { toggle.tap() }
+        let input = app.descendants(matching: .any)["bolt-question"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        let send = app.buttons["Send message"]
+        for (question, snippet) in [
+            ("How do I export a YouTube video I own as MP4?", "YouTube Studio"),
+            ("What is yt-dlp?", "doesn’t run yt-dlp")
+        ] {
+            input.tap()
+            input.typeText(question)
+            XCTAssertTrue(send.isEnabled)
+            send.tap()
+            let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", snippet)).firstMatch
+            XCTAssertTrue(reply.waitForExistence(timeout: 8), "Missing expected answer to \(question)")
+        }
+    }
+
     func testSwipeDownDismissesChatKeyboardWithoutLosingDraft() {
         let app = XCUIApplication()
         app.launchArguments.append("--bolt-ephemeral-chat")
@@ -28,7 +163,7 @@ final class BoltChatUsabilityUITests: XCTestCase {
         app.launch()
         let toggle = app.buttons["bolt-connection-toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 15))
-        if toggle.label == "Work offline" { toggle.tap() }
+        if toggle.label == "Switch to Offline" { toggle.tap() }
         let query = "latest GitHub release hashicorp/terraform"
         let input = app.descendants(matching: .any)["bolt-question"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10))

@@ -83,7 +83,8 @@ final class BoltMemoryState: ObservableObject {
 
     func schedule(_ mode:BoltConnectionMode) {
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier:Self.refreshID)
-        guard mode == .auto, let value, !value.watches.isEmpty || !value.articles.isEmpty else {
+        let hasOnlineWork = mode == .auto && (value.map { !$0.watches.isEmpty || !$0.articles.isEmpty } ?? false)
+        guard let requestDate = BoltDailyReview.backgroundRequestDate(hasOnlineWork: hasOnlineWork) else {
             backgroundNote=nil
             return
         }
@@ -92,8 +93,7 @@ final class BoltMemoryState: ObservableObject {
             return
         }
         let later=BGAppRefreshTaskRequest(identifier:Self.refreshID)
-        // Bounded batches can catch up several entries. The store enforces the actual per-source cadence.
-        later.earliestBeginDate=Date(timeIntervalSinceNow:3*3600)
+        later.earliestBeginDate=requestDate
         do {
             try BGTaskScheduler.shared.submit(later)
             backgroundNote=nil

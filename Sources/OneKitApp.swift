@@ -4,7 +4,11 @@ import UniformTypeIdentifiers
 import UIKit
 
 private enum BoltAppearance {
-    static let aqua = Color(red: 0.40, green: 0.91, blue: 0.84)
+    static let aqua = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.40, green: 0.91, blue: 0.84, alpha: 1)
+            : UIColor(red: 0.00, green: 0.38, blue: 0.38, alpha: 1)
+    })
     static let amber = Color(red: 1.0, green: 0.78, blue: 0.47)
     static let ink = Color(red: 0.035, green: 0.065, blue: 0.09)
     static let deepTeal = Color(red: 0.045, green: 0.19, blue: 0.19)
@@ -17,29 +21,38 @@ struct BoltApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab: BoltTab = .assistant
 
-    private enum BoltTab: Hashable { case assistant, desk, memory, learn, toolbox }
+    @State private var showRootDesk = false
+    @AppStorage("bolt.appearance.scheme") private var appearance = BoltV3AppearanceChoice.dark
+    private enum BoltTab: Hashable { case home, assistant, toolbox }
+
+    init() {
+        BoltTemporaryWorkspace.discardInterruptedTurns()
+    }
 
     var body: some Scene {
         WindowGroup {
             TabView(selection: $tab) {
-                ChatScreen(openWorkspace: { tab = .desk })
-                    .tabItem { Label("Assistant", systemImage: "bolt.fill") }.tag(BoltTab.assistant)
-                DeskScreen()
-                    .tabItem { Label("Desk", systemImage: "terminal.fill") }.tag(BoltTab.desk)
-                BoltMemoryScreen()
-                    .tabItem { Label("Memory", systemImage: "bookmark.fill") }.tag(BoltTab.memory)
-                LearnScreen()
-                    .tabItem { Label("Learn", systemImage: "chart.line.uptrend.xyaxis") }.tag(BoltTab.learn)
-                BoltToolbox()
-                    .tabItem { Label("Toolbox", systemImage: "square.grid.2x2.fill") }.tag(BoltTab.toolbox)
+                BoltV3Home(openChat: { tab = .assistant }, openDesk: { showRootDesk = true },
+                           openMore: { tab = .toolbox })
+                    .tabItem { Label("Home", systemImage: "house") }.tag(BoltTab.home)
+                ChatScreen(openWorkspace: { showRootDesk = true })
+                    .tabItem { Label("Bolt", systemImage: "bolt.fill") }.tag(BoltTab.assistant)
+                BoltToolbox(openChat: { tab = .assistant })
+                    .tabItem { Label("More", systemImage: "square.grid.2x2.fill") }.tag(BoltTab.toolbox)
             }
             .tint(BoltAppearance.aqua)
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(appearance.colorScheme)
             .environmentObject(network)
             .environmentObject(memory)
+            .sheet(isPresented: $showRootDesk) {
+                DeskScreen(showsClose: true)
+                    .environmentObject(network)
+                    .environmentObject(memory)
+            }
             .task(id:scenePhase) {
                 if scenePhase == .background {memory.schedule(network.mode)}
                 guard scenePhase == .active else {return}
+                _ = BoltDailyReview.refreshIfDue()
                 while !Task.isCancelled {
                     await memory.refresh(through:network)
                     do {try await Task.sleep(for:.seconds(1800))}
@@ -50,14 +63,43 @@ struct BoltApp: App {
             .onOpenURL { url in
                 switch BoltLaunchDestination.parse(url) {
                 case .assistant: tab = .assistant
-                case .desk: tab = .desk
+                case .desk: showRootDesk = true
                 case nil: break
                 }
             }
         }
         .backgroundTask(.appRefresh(BoltMemoryState.refreshID)) {
-            await memory.refresh(through:network,limit:2)
+            // A system refresh request is one-shot. Requeue before cancellable work.
             await memory.schedule(network.mode)
+            if let report = BoltDailyReview.refreshIfDue() {
+                await BoltDailyReviewNotification.announce(report)
+            }
+            await memory.refresh(through:network,limit:2)
+        }
+    }
+}
+
+private enum BoltAnswerOrigin {
+    case local, localFallback, web, localSummary, unavailable, saved
+
+    var label: String {
+        switch self {
+        case .local: "On this iPhone"
+        case .localFallback: "On this iPhone · no web result"
+        case .web: "Web source"
+        case .localSummary: "On-device summary of web sources"
+        case .unavailable: "No web result"
+        case .saved: "Saved reply"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .local, .localFallback: "iphone"
+        case .web: "globe"
+        case .localSummary: "doc.text.magnifyingglass"
+        case .unavailable: "wifi.slash"
+        case .saved: "clock"
         }
     }
 }
@@ -71,6 +113,11 @@ private struct Bubble: Identifiable {
     var researchQuestion: String? = nil
     var action: BoltChatAction? = nil
     var actionPrompt = ""
+    var origin: BoltAnswerOrigin? = nil
+
+    var displayedOrigin: BoltAnswerOrigin {
+        origin ?? .saved
+    }
 }
 
 @MainActor
@@ -93,14 +140,17 @@ private final class ChatState: ObservableObject {
     private var suppressHistoryWrite = false
     private var persistenceStart = 0
     private var ephemeralChat = false
+    private let temporarySession: Bool
     @Published private(set) var savesHistory = true
     @Published var historyIssue: String?
+    @Published private var pinnedHistoryIDs: [UUID] = []
+    private static let pinKey = "bolt.chat.pinnedArchiveIDs"
     private static let archiveKey = "bolt.chat.activeArchive"
     private static let saveKey = "bolt.chat.saveHistory"
 
     private func setupHistory() {
         #if DEBUG && targetEnvironment(simulator)
-        ephemeralChat = ProcessInfo.processInfo.arguments.contains("--bolt-ephemeral-chat")
+        ephemeralChat = temporarySession || ProcessInfo.processInfo.arguments.contains("--bolt-ephemeral-chat")
         #endif
         guard !ephemeralChat else { return }
         #if DEBUG && targetEnvironment(simulator)
@@ -110,6 +160,7 @@ private final class ChatState: ObservableObject {
         }
         #endif
         let defaults = historyDefaults
+        pinnedHistoryIDs = defaults.stringArray(forKey: Self.pinKey)?.compactMap { UUID(uuidString: $0) } ?? []
         savesHistory = defaults.object(forKey: Self.saveKey) as? Bool ?? true
         do {
             var folder = try Storage.home().appendingPathComponent("ChatHistory", isDirectory: true)
@@ -126,7 +177,7 @@ private final class ChatState: ObservableObject {
     }
 
     private func archiveEntries() {
-        guard !suppressHistoryWrite, savesHistory, let history, entries.count > persistenceStart else { return }
+        guard !ephemeralChat, !suppressHistoryWrite, savesHistory, let history, entries.count > persistenceStart else { return }
         do {
             let records: [BoltChatHistory.Entry] = entries.dropFirst(persistenceStart).map { message in
                 .init(isUser: message.mine, text: message.text, sources: message.sources.map {
@@ -159,6 +210,27 @@ private final class ChatState: ObservableObject {
         guard let history, let page = try? history.page(limit: limit) else { return ([], false) }
         return page
     }
+    func pinnedChats() -> [BoltChatHistory.Session] {
+        guard let history else { return [] }
+        return pinnedHistoryIDs.compactMap { try? history.load($0) }
+    }
+
+    func isPinned(_ id: UUID) -> Bool { pinnedHistoryIDs.contains(id) }
+
+    func togglePin(_ session: BoltChatHistory.Session) {
+        guard !ephemeralChat, history != nil else { return }
+        if isPinned(session.id) {
+            pinnedHistoryIDs.removeAll { $0 == session.id }
+        } else {
+            pinnedHistoryIDs.insert(session.id, at: 0)
+        }
+        savePins()
+    }
+
+    private func savePins() {
+        historyDefaults.set(pinnedHistoryIDs.map(\.uuidString), forKey: Self.pinKey)
+    }
+
     func openChat(_ session: BoltChatHistory.Session) {
         guard !busy, !importing else { return }
         archiveEntries()
@@ -179,38 +251,60 @@ private final class ChatState: ObservableObject {
     func deleteSavedChat(_ session: BoltChatHistory.Session) {
         do {
             try history?.delete(session.id)
+            if isPinned(session.id) {
+                pinnedHistoryIDs.removeAll { $0 == session.id }
+                savePins()
+            }
             if session.id == chatID { newChat(archive: false) }
             historyIssue = nil
         } catch { historyIssue = "Could not delete that chat." }
     }
 
-    init() {
-        setupHistory()
+    init(temporarySession: Bool = false) {
+        self.temporarySession = temporarySession
+        if temporarySession {
+            ephemeralChat = true
+            savesHistory = false
+        } else {
+            setupHistory()
+        }
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         let fixture: (Int, String)? = arguments.contains("--bolt-article-offline-fixture")
             ? (3901, "Test article: coastal geology")
             : arguments.contains("--bolt-article-live-fixture") ? (12, "Public Wikipedia page 12") : nil
-        if let (id, title) = fixture, let url = URL(string: "https://en.wikipedia.org/?curid=\(id)") {
+        if !temporarySession, let (id, title) = fixture, let url = URL(string: "https://en.wikipedia.org/?curid=\(id)") {
             entries = [Bubble(mine: false, text: "Test citation for the Wikipedia follow flow.",
                               sources: [BoltReference(id: id, title: title, excerpt: "", url: url)])]
         }
         #endif
     }
 
+    func canAnswerWithoutModel(mode: BoltConnectionMode) -> Bool {
+        BoltReleaseQuery.parse(input) != nil || BoltChatAction.match(input) != nil
+            || BoltQuickTool.parse(input) != nil
+            || BoltMediaSource.address(for:input) != nil
+            || BoltModeGuidance.reply(input, mode:mode) != nil
+            || BoltMediaGuidance.reply(to:input, previousQuestion:recent.last?.0) != nil
+    }
+
     func send(through network: BoltNetwork, memories:[String]) {
         let question = input.trimmingCharacters(in:.whitespacesAndNewlines)
+        if BoltQuickTool.parse(question) != nil {
+            prompt(memories:memories,mode:network.mode)
+            return
+        }
         if !busy, !importing, let action = BoltChatAction.match(question) {
             input = ""
             entries.append(Bubble(mine: true, text: question))
-            entries.append(Bubble(mine: false, text: action.reply, action: action, actionPrompt: question))
+            entries.append(Bubble(mine: false, text: action.reply, action: action, actionPrompt: question, origin:.local))
             status = "Found a tool on this iPhone."
             return
         }
         if let query = BoltReleaseQuery.parse(question) {
             release(question:question,query:query,network:network)
         } else {
-            prompt(memories:memories)
+            prompt(memories:memories, mode:network.mode)
         }
     }
 
@@ -219,7 +313,7 @@ private final class ChatState: ObservableObject {
         input = ""
         entries.append(Bubble(mine:true,text:question))
         guard network.mode == .auto else {
-            entries.append(Bubble(mine:false,text:"Offline mode is on. I can’t verify the latest release without GitHub."))
+            entries.append(Bubble(mine:false,text:"Offline mode is on. I can’t verify the latest release without GitHub.", origin:.unavailable))
             status = "Offline · no live verification"
             return
         }
@@ -234,12 +328,16 @@ private final class ChatState: ObservableObject {
                 guard network.generation == requestGeneration else {throw CancellationError()}
                 let name = "\(query.owner)/\(query.repo)"
                 let reference = BoltReference(id:0,title:"Official GitHub release",excerpt:"",url:release.page)
-                entries.append(Bubble(mine:false,text:"The latest stable public release for \(name) is \(release.tag), published \(release.day) (UTC). [1]",sources:[reference]))
+                entries.append(Bubble(mine:false,text:"The latest stable public release for \(name) is \(release.tag), published \(release.day) (UTC). [1]",sources:[reference], origin:.web))
                 status = "Verified public GitHub release"
             } catch is CancellationError {
+                let restored = BoltSearchDraft.recover(question:question, existingDraft:input)
+                if let restored { input = restored }
+                let hint = restored == nil ? "Your newer draft was kept." : "Your question is back in the message box."
+                entries.append(Bubble(mine:false,text:"Release check stopped. No web result was used. " + hint, origin:.unavailable))
                 status = "Release check stopped. Nothing will restart automatically."
             } catch {
-                entries.append(Bubble(mine:false,text:BoltReleaseError.unverified.localizedDescription))
+                entries.append(Bubble(mine:false,text:BoltReleaseError.unverified.localizedDescription, origin:.unavailable))
                 status = "No verified release"
             }
         }
@@ -248,6 +346,10 @@ private final class ChatState: ObservableObject {
     func research(through network: BoltNetwork) {
         let question = input.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !busy, !importing, !question.isEmpty, question.count <= 350 else { return }
+        guard network.mode == .auto else {
+            status = "Offline is on. Select Auto to search."
+            return
+        }
         if let query = BoltReleaseQuery.parse(question) {
             release(question:question,query:query,network:network)
             return
@@ -256,37 +358,44 @@ private final class ChatState: ObservableObject {
         entries.append(Bubble(mine:true,text:question))
         input = ""
         busy = true
-        status = network.mode == .offline ? "Offline · no live sources" : "Checking Wikipedia…"
+        status = "Checking Wikipedia…"
         task = Task {
             defer { busy = false; task = nil }
             do {
                 var sources: [BoltReference] = []
-                if network.mode == .auto {
-                    do { sources = try await BoltReferenceSearch.lookup(question,through:network) }
-                    catch is CancellationError { throw CancellationError() }
-                    catch { status = "No live sources" }
-                }
+                var unavailable = false
+                do { sources = try await BoltReferenceSearch.lookup(question,through:network) }
+                catch is CancellationError { throw CancellationError() }
+                catch { unavailable = true }
                 try Task.checkCancellation()
-                guard network.generation == requestGeneration else { throw CancellationError() }
+                guard network.mode == .auto, network.generation == requestGeneration else { throw CancellationError() }
+                let notice = unavailable ? "Internet unavailable or Wikipedia couldn’t be reached."
+                    : "No matching Wikipedia sources."
                 if sources.isEmpty {
                     guard let active = try Storage.activeModel() else {
-                        entries.append(Bubble(mine:false,text:"No live sources were available. Add a local model to answer without web sources."))
+                        entries.append(Bubble(mine:false,text:notice + " Try Search again later, or use Send for a local answer if a model is available.", origin:.unavailable))
                         status = "No verified source"
                         return
                     }
                     let reply = try await model.unsourcedResearch(question,file:active)
                     try Task.checkCancellation()
-                    guard network.generation == requestGeneration else { throw CancellationError() }
-                    entries.append(Bubble(mine:false,text:"No live sources. " + reply))
-                    status = "Offline answer · no live verification"
+                    guard network.mode == .auto, network.generation == requestGeneration else { throw CancellationError() }
+                    entries.append(Bubble(mine:false,text:notice + " Answered on this iPhone.\n\n" + reply, origin:.localFallback))
+                    status = "Local answer · no web result"
                 } else {
                     let first = sources[0]
                     let excerpt = first.excerpt.count > 320 ? String(first.excerpt.prefix(320)) + "…" : first.excerpt
                     entries.append(Bubble(mine:false,text:"From Wikipedia: \(first.title) [1]\n\n\(excerpt)",
-                                          sources:sources,researchQuestion:question))
+                                          sources:sources,researchQuestion:question, origin:.web))
                     status = "Online references · source excerpt ready"
                 }
-            } catch is CancellationError { status = "Lookup stopped. Nothing will restart automatically." }
+            } catch is CancellationError {
+                let restored = BoltSearchDraft.recover(question:question, existingDraft:input)
+                if let restored { input = restored }
+                let hint = restored == nil ? "Your newer draft was kept." : "Your question is back in the message box."
+                entries.append(Bubble(mine:false,text:"Search stopped. No web result was used. " + hint, origin:.unavailable))
+                status = "Search stopped. Nothing will restart automatically."
+            }
             catch { status = error.localizedDescription }
         }
     }
@@ -304,7 +413,7 @@ private final class ChatState: ObservableObject {
                 let text = try await model.sourceAnswer(question,file:active,sources:evidence)
                 try Task.checkCancellation()
                 let seconds = Date().timeIntervalSince(started)
-                entries.append(Bubble(mine:false,text:"Local summary of the fetched sources:\n\n"+text,sources:evidence))
+                entries.append(Bubble(mine:false,text:"Local summary of the fetched sources:\n\n"+text,sources:evidence, origin:.localSummary))
                 status = String(format:"Local summary · %.0f s", seconds)
             } catch is CancellationError {status = "Summary stopped."}
             catch {status = error.localizedDescription}
@@ -318,17 +427,62 @@ private final class ChatState: ObservableObject {
     }
     func cancelVoiceTurn() { if voiceOwnsPrompt { cancel() } }
 
-    func prompt(_ replacement: String? = nil,memories:[String]=[],voiceFinished: (@MainActor (String?) -> Void)? = nil) {
+    private func temporaryWorkspaceRoot() -> URL? {
+        guard temporarySession else { return nil }
+        return BoltTemporaryWorkspace.newRoot()
+    }
+
+    private func toolWorkspace(disposable: URL?) throws -> URL {
+        guard let disposable else { return try Storage.workspace() }
+        let workspace = disposable.appendingPathComponent("ImportedText", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        return workspace
+    }
+
+    func prompt(_ replacement: String? = nil,memories:[String]=[], mode: BoltConnectionMode, voiceFinished: (@MainActor (String?) -> Void)? = nil) {
         let text = (replacement ?? input).trimmingCharacters(in:.whitespacesAndNewlines)
-        guard hasModel, !busy, !importing, !text.isEmpty else { voiceFinished?(nil); return }
+        guard !busy, !importing, !text.isEmpty else { voiceFinished?(nil); return }
         guard text.count <= 850 else { status = "Keep this first version to 850 characters per request."; voiceFinished?(nil); return }
+        if let guidance = BoltModeGuidance.reply(text, mode: mode)
+            ?? BoltMediaGuidance.reply(to: text, previousQuestion: recent.last?.0) {
+            if voiceFinished == nil { input = "" }
+            entries.append(Bubble(mine:true,text:text))
+            entries.append(Bubble(mine:false,text:guidance, origin:.local))
+            recent = [(text,guidance)]
+            status = "On-device guidance · no tool ran"
+            voiceFinished?(guidance)
+            return
+        }
+        if let quick = BoltQuickTool.parse(text) {
+            if voiceFinished == nil { input = "" }
+            entries.append(Bubble(mine:true,text:text))
+            let result: String
+            let success: Bool
+            do {
+                let disposable = temporaryWorkspaceRoot()
+                defer { if let disposable { try? FileManager.default.removeItem(at: disposable) } }
+                let workspace = try toolWorkspace(disposable: disposable)
+                result = try ToolCore(folder:workspace).run(quick.call)
+                success = true
+            } catch {
+                result = error.localizedDescription
+                success = false
+            }
+            let event = ToolEvent(name:quick.call.tool,output:result,success:success)
+            entries.append(Bubble(mine:false,text:result,trace:[event], origin:.local))
+            recent = [(text,result)]
+            status = success ? "Ran one on-device tool" : "On-device tool could not run"
+            voiceFinished?(result)
+            return
+        }
+        guard hasModel else { voiceFinished?(nil); return }
         if voiceFinished == nil { input = "" }
         entries.append(Bubble(mine:true,text:text))
         busy = true
         status = "Working on your iPhone…"
         let context = recent
         let recall = savesHistory ? (history?.relevant(to: text, excluding: chatID) ?? []) : []
-        let recallContext = Array((memories + recall).prefix(2))
+        let recallContext = temporarySession ? [] : Array((memories + recall).prefix(2))
         voiceOwnsPrompt = voiceFinished != nil
         task = Task {
             var spokenReply: String?
@@ -338,9 +492,12 @@ private final class ChatState: ObservableObject {
             }
             do {
                 guard let active=try Storage.activeModel() else { throw OneKitError.message("Model not available.") }
-                let reply = try await model.answer(text,file:active,workspace:Storage.workspace(),prior:context,memories:recallContext)
+                let disposable = temporaryWorkspaceRoot()
+                defer { if let disposable { try? FileManager.default.removeItem(at: disposable) } }
+                let workspace = try toolWorkspace(disposable: disposable)
+                let reply = try await model.answer(text,file:active,workspace:workspace,prior:context,memories:recallContext)
                 try Task.checkCancellation()
-                entries.append(Bubble(mine:false,text:reply.text,trace:reply.trace))
+                entries.append(Bubble(mine:false,text:reply.text,trace:reply.trace, origin:.local))
                 recent = [(text,reply.text)]
                 spokenReply = reply.text
                 status = reply.embeddedToolCount.map { "On-device reply · \($0) bundled tools · \(reply.trace.count) used" }
@@ -393,7 +550,7 @@ private final class ChatState: ObservableObject {
                     }
                 }
                 let passes=lines.filter{$0.hasPrefix("PASS ")}.count
-                entries.append(Bubble(mine:false,text:"\(passes) of \(cases.count) passed.\n"+lines.joined(separator:"\n"),trace:traces))
+                entries.append(Bubble(mine:false,text:"\(passes) of \(cases.count) passed.\n"+lines.joined(separator:"\n"),trace:traces, origin:.local))
                 status="Local check complete."
             } catch is CancellationError {status="Test stopped."}
             catch {status=error.localizedDescription}
@@ -443,14 +600,18 @@ struct ChatScreen: View {
 
     init(openWorkspace: @escaping () -> Void = {}) { self.openWorkspace = openWorkspace }
     @AppStorage("bolt.chat.largeText") private var largeChatText = BoltCandidateDefaults.largeChatText
+    @AppStorage("bolt.search.includeAdultResults") private var includeAdultWebResults = false
+    @Environment(\.openURL) private var openWebURL
     @EnvironmentObject private var memory:BoltMemoryState
     @EnvironmentObject private var network: BoltNetwork
     @StateObject private var state = ChatState()
     @StateObject private var voice = BoltHandsFreeVoice()
     @Environment(\.scenePhase) private var voiceScene
+    @Environment(\.colorScheme) private var chatScheme
     @State private var voiceScreenVisible = false
     @FocusState private var composing: Bool
     @State private var showChatHistory = false
+    @State private var showTemporaryChat = false
     private struct ActionPresentation: Identifiable {
         let id = UUID()
         let action: BoltChatAction
@@ -466,6 +627,8 @@ struct ChatScreen: View {
     @State private var showPicker = false
     @State private var modelPicker = true
     @State private var showTools = false
+    private struct MediaRequest: Identifiable { let id=UUID(); let url:URL? }
+    @State private var mediaRequest: MediaRequest?
     @State private var showDesk = false
     @State private var showRecipes = false
     private let accent = BoltAppearance.aqua
@@ -508,22 +671,40 @@ struct ChatScreen: View {
                     .accessibilityIdentifier("bolt-save-voice-correction")
                 }
                 .padding(.horizontal,18)
+                connectionModeBar
                 composer
             }
             .background {
-                LinearGradient(colors:[BoltAppearance.deepTeal, BoltAppearance.ink],
-                               startPoint:.topTrailing,endPoint:.bottomLeading)
-                    .ignoresSafeArea()
+                if chatScheme == .dark {
+                    LinearGradient(colors: [BoltAppearance.deepTeal, BoltAppearance.ink],
+                                   startPoint: .topTrailing, endPoint: .bottomLeading)
+                        .ignoresSafeArea()
+                } else {
+                    Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
+                }
             }
             .navigationTitle("Bolt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { composing = false; historyLimit = 8; showChatHistory = true } label: {
-                        Image(systemName: "clock.arrow.circlepath")
+                        Image(systemName: "sidebar.left")
                     }
                     .accessibilityLabel("Chat history")
                     .accessibilityIdentifier("bolt-chat-history")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        composing = false
+                        voice.stop()
+                        state.cancelVoiceTurn()
+                        showTemporaryChat = true
+                    } label: {
+                        Text("Temporary").font(.subheadline.weight(.semibold))
+                    }
+                    .accessibilityLabel("Temporary Chat")
+                    .accessibilityIdentifier("bolt-temporary-chat")
+                    .disabled(state.busy || state.importing)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: startChatExport) { Image(systemName: "square.and.arrow.up") }
@@ -556,8 +737,8 @@ struct ChatScreen: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
         .tint(accent)
+        .sheet(item:$mediaRequest) { request in BoltVideoSaveScreen(initialURL:request.url) }
         .fileImporter(isPresented:$showPicker,allowedContentTypes:modelPicker ? [UTType(filenameExtension:"gguf") ?? .data] : [.item],allowsMultipleSelection:!modelPicker) { result in
             switch result {
             case .success(let urls): state.imported(urls,modelFile:modelPicker)
@@ -574,6 +755,7 @@ struct ChatScreen: View {
             }
         }
         .sheet(isPresented: $showChatHistory) { historySheet }
+        .sheet(isPresented: $showTemporaryChat) { BoltTemporaryChatScreen() }
         .sheet(isPresented:$showTools) { toolsSheet }
         .sheet(isPresented:$showDesk) { DeskScreen(showsClose: true) }
         .sheet(isPresented:$showRecipes) { RecipeScreen() }
@@ -650,7 +832,7 @@ struct ChatScreen: View {
         .padding(.horizontal,18)
         .accessibilityElement(children:.combine)
         .accessibilityIdentifier("bolt-status-card")
-            Button(network.mode == .auto ? "Work offline" : "Go online",
+            Button(network.mode == .auto ? "Switch to Offline" : "Switch to Auto",
                    systemImage: network.mode == .auto ? "wifi.slash" : "wifi") {
                 network.set(network.mode == .auto ? .offline : .auto)
             }
@@ -665,13 +847,17 @@ struct ChatScreen: View {
         VStack(alignment: .leading, spacing: 16) {
             Label("BOLT WORKSPACE", systemImage: "bolt.circle.fill")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
-            Text("What are we working on?")
+            Text("What should we work on?")
                 .font(.system(.largeTitle, design: .rounded, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
                 .fixedSize(horizontal: false, vertical: true)
             Text("Talk it through, check a public source, or use your notes and tools in Desk.")
                 .font(.body).foregroundStyle(.secondary)
             Divider()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { workComposerShortcuts }
+                VStack(alignment: .leading, spacing: 8) { workComposerShortcuts }
+            }
             Button("Open Virtual Desk", systemImage: "terminal", action: openWorkspace)
                 .tint(accent).buttonStyle(.borderedProminent).controlSize(.large)
                 .accessibilityIdentifier("bolt-open-desk")
@@ -698,6 +884,26 @@ struct ChatScreen: View {
         .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.white.opacity(0.10)) }
     }
 
+    @ViewBuilder private var workComposerShortcuts: some View {
+        NavigationLink {
+            BoltV3StarterScreen(title: "Project brief", help: "Draft the scope, tasks, and next steps. Save or share your draft when ready.")
+        } label: {
+            Label("Projects", systemImage: "folder")
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("bolt-work-projects")
+        Button("Files", systemImage: "doc.on.doc", action: openWorkspace)
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("bolt-work-files")
+        NavigationLink {
+            BoltSkillsScreen()
+        } label: {
+            Label("Plugins", systemImage: "puzzlepiece.extension")
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("bolt-work-plugins")
+    }
+
     private func quickAction(_ action: BoltChatAction, prompt: String = "") -> some View {
         Button(action.title, systemImage: action.icon) {
             composing = false
@@ -710,6 +916,12 @@ struct ChatScreen: View {
     private func message(_ item: Bubble) -> some View {
         VStack(alignment:item.mine ? .trailing : .leading,spacing:8) {
             Label(item.mine ? "You" : "Bolt", systemImage: item.mine ? "person.circle" : "bolt.circle.fill").font(.caption.weight(.semibold)).foregroundStyle(item.mine ? Color.secondary : accent)
+            if !item.mine {
+                Label(item.displayedOrigin.label, systemImage:item.displayedOrigin.icon)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("bolt-answer-origin")
+            }
             Text(item.text).font(largeChatText ? .title3 : .body).textSelection(.enabled).frame(maxWidth:.infinity,alignment:item.mine ? .trailing : .leading)
             ForEach(Array(item.sources.enumerated()),id:\.element.id) { number, source in
                 Link(destination:source.url) {
@@ -744,7 +956,7 @@ struct ChatScreen: View {
             }
         }
         .padding(14)
-        .background(item.mine ? accent.opacity(0.13) : Color.white.opacity(0.08),
+        .background(item.mine ? accent.opacity(0.13) : Color.primary.opacity(0.08),
                     in:RoundedRectangle(cornerRadius:19))
         .padding(.leading,item.mine ? 32 : 0)
         .padding(.trailing,item.mine ? 0 : 24)
@@ -755,16 +967,100 @@ struct ChatScreen: View {
         let state = self.state
         let voice = self.voice
         let memory = self.memory
+        let network = self.network
         Task { @MainActor in
             guard voiceScreenVisible, voiceScene == .active else { return }
             await voice.start { [weak voice, weak state, weak memory] text in
                 guard let voice, let state else { return }
-                // This calls only the on-device model, never the Auto/web send path.
-                state.prompt(text, memories: memory?.value?.relevant(to:text).map(\.text) ?? []) { [weak voice] reply in
+                // Voice responses stay local, including an explicit read of the current mode.
+                state.prompt(text, memories: memory?.value?.relevant(to:text).map(\.text) ?? [], mode: network.mode) { [weak voice] reply in
                     voice?.respond(reply)
                 }
             }
         }
+    }
+
+    private var connectionModeBar: some View {
+        VStack(alignment:.leading,spacing:5) {
+            HStack(spacing:8) {
+                connectionChoice(.auto, title:"Auto", icon:"globe", id:"bolt-mode-online")
+                connectionChoice(.offline, title:"Offline", icon:"wifi.slash", id:"bolt-mode-offline")
+            }
+            HStack(alignment:.center,spacing:8) {
+                Text(network.mode == .auto ? "Auto is on. Send stays local unless you ask for a GitHub release."
+                     : "Offline is on. No internet requests.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal:false, vertical:true)
+                    .accessibilityIdentifier("bolt-mode-current")
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                wikipediaButton
+                openWebMenu
+            }
+            if state.status == "Checking Wikipedia…" || state.status == "Checking the public GitHub release…" {
+                Text(state.status).font(.caption)
+                    .accessibilityIdentifier("bolt-active-search-status")
+            }
+        }
+        .padding(.horizontal,18)
+    }
+
+    private func connectionChoice(_ mode: BoltConnectionMode, title: String, icon: String, id: String) -> some View {
+        let selected = network.mode == mode
+        return Button { network.set(mode) } label: {
+            Label(title, systemImage: selected ? "checkmark.circle.fill" : icon)
+                .font(.subheadline.weight(selected ? .bold : .medium))
+                .frame(maxWidth:.infinity,minHeight:44)
+                .background(selected ? accent.opacity(0.19) : Color.primary.opacity(0.07),
+                            in:RoundedRectangle(cornerRadius:11))
+                .overlay {
+                    RoundedRectangle(cornerRadius:11).stroke(selected ? accent : Color.primary.opacity(0.13), lineWidth:1)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(id)
+    }
+
+    private var wikipediaButton: some View {
+        let isRelease = BoltReleaseQuery.parse(state.input) != nil
+        let actionTitle = isRelease ? "Check GitHub release" : "Search Wikipedia"
+        return Button {
+            composing = false
+            state.research(through:network)
+        } label: {
+            Label(actionTitle, systemImage:isRelease ? "arrow.up.right.square" : "globe")
+                .font(.caption.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .frame(minHeight:44)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel(actionTitle)
+        .accessibilityHint(network.mode == .auto ? (isRelease ? "Sends only the public repository name to GitHub." : "Sends only this question to Wikipedia.") : "Select Auto to enable web search.")
+        .accessibilityIdentifier("bolt-research-action")
+        .disabled(network.mode != .auto || voice.active || state.busy || state.importing
+                  || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || state.input.count > 350)
+    }
+
+    private var openWebMenu: some View {
+        Menu {
+            Button("Search Web in Browser",systemImage:"safari") {
+                guard let url = BoltOpenWeb.url(for:state.input, mode:network.mode,
+                                                includeAdultResults:includeAdultWebResults) else { return }
+                composing = false
+                openWebURL(url)
+            }
+            .disabled(BoltOpenWeb.url(for:state.input, mode:network.mode,includeAdultResults:includeAdultWebResults)==nil)
+            Toggle("Include adult results",isOn:$includeAdultWebResults)
+            Button("Video Download",systemImage:"square.and.arrow.down") {
+                mediaRequest=MediaRequest(url:nil)
+            }
+        } label: {
+            Image(systemName:"safari").frame(width:44,height:44)
+        }
+        .accessibilityLabel("General web search and Safe Search")
+        .accessibilityHint("Sends your typed query only when you choose Search Web in Browser. Results open outside Bolt.")
+        .accessibilityIdentifier("bolt-general-web-menu")
     }
 
     private var composer: some View {
@@ -785,24 +1081,21 @@ struct ChatScreen: View {
                 .disabled(voice.active || state.importing)
             Button {
                 composing = false
-                state.research(through:network)
+                if state.busy {
+                    if voice.active { voice.stop() }
+                    state.cancel()
+                } else if let url=BoltMediaSource.address(for:state.input) {
+                    mediaRequest=MediaRequest(url:url)
+                } else {
+                    state.send(through:network,memories:memory.value?.relevant(to:state.input).map(\.text) ?? [])
+                }
             } label: {
-                Image(systemName:network.mode == .auto ? "globe" : "wifi.slash")
-                    .font(.title3).frame(width:35,height:44)
-            }
-            .accessibilityLabel(network.mode == .auto ? "Research on Wikipedia" : "Answer without web sources")
-            .accessibilityHint("In Auto, only the question is sent to Wikipedia.")
-            .disabled(voice.active || state.busy || state.importing || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || state.input.count > 350)
-            Button {
-                composing = false
-                if state.busy { if voice.active { voice.stop() }; state.cancel() } else { state.send(through:network,memories:memory.value?.relevant(to:state.input).map(\.text) ?? []) }
-            } label: {
-                Image(systemName:state.busy ? "stop.fill" : "arrow.up")
-                    .font(.title3.bold()).frame(width:44,height:44)
+                Label(state.busy ? "Stop" : "Send", systemImage:state.busy ? "stop.fill" : "arrow.up")
+                    .font(.subheadline.weight(.semibold)).frame(minHeight:44)
             }
             .buttonStyle(.borderedProminent)
             .accessibilityLabel(state.busy ? "Stop generating" : "Send message")
-            .disabled(!state.busy && (voice.active || state.importing || (!state.hasModel && BoltReleaseQuery.parse(state.input) == nil && BoltChatAction.match(state.input) == nil) || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
+            .disabled(!state.busy && (voice.active || state.importing || (!state.hasModel && !state.canAnswerWithoutModel(mode:network.mode)) || state.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
         }
         .padding(.horizontal,18)
         .padding(.bottom,8)
@@ -817,6 +1110,39 @@ struct ChatScreen: View {
         chatExport = ChatExportDraft(document: BoltChatFile(text: transcript))
     }
 
+    private func historyRow(_ session: BoltChatHistory.Session, pinned: Bool) -> some View {
+        Button {
+            state.openChat(session)
+            showChatHistory = false
+        } label: {
+            HStack(alignment: .top, spacing: 11) {
+                if pinned { Image(systemName: "pin.fill").foregroundStyle(accent).accessibilityHidden(true) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(session.title).font(.headline).lineLimit(2)
+                    Text(session.updated.formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .disabled(state.busy || state.importing)
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            Button(state.isPinned(session.id) ? "Unpin chat" : "Pin chat",
+                   systemImage: pinned ? "pin.slash" : "pin") { state.togglePin(session) }
+                .tint(.indigo)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Delete", role: .destructive) {
+                pendingHistoryDelete = session
+                showDeleteChatConfirmation = true
+            }
+            .disabled(state.busy || state.importing)
+        }
+        .contextMenu {
+            Button(state.isPinned(session.id) ? "Unpin chat" : "Pin chat",
+                   systemImage: pinned ? "pin.slash" : "pin") { state.togglePin(session) }
+        }
+    }
+
     private var historySheet: some View {
         NavigationStack {
             List {
@@ -829,37 +1155,25 @@ struct ChatScreen: View {
                     }
                     .accessibilityIdentifier("bolt-history-new-chat")
                     .disabled(state.busy || state.importing)
-                    Text("Turn off to stop saving and recalling chat history. Existing chats remain. Turning it back on saves only new messages.")
+                    Text("Pinned chats stay at the top. Turn saving off to stop saving and recalling new messages. Existing chats remain.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if let issue = state.historyIssue { Text(issue).font(.footnote).foregroundStyle(.orange) }
                 }
                 let page = state.historyPage(limit: historyLimit)
-                let saved = page.rows
+                let pins = state.pinnedChats()
+                let saved = page.rows.filter { !state.isPinned($0.id) }
+                if !pins.isEmpty {
+                    Section("Pinned") {
+                        ForEach(pins) { historyRow($0, pinned: true) }
+                    }
+                    .accessibilityIdentifier("bolt-chat-pinned")
+                }
                 Section("Recent chats") {
-                    if saved.isEmpty {
+                    if saved.isEmpty && pins.isEmpty && !page.hasOlder {
                         ContentUnavailableView("No saved chats", systemImage: "bubble.left.and.bubble.right",
                                                description: Text("Start a conversation with Bolt to see it here."))
                     }
-                    ForEach(saved) { session in
-                        Button {
-                            state.openChat(session)
-                            showChatHistory = false
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(session.title).font(.headline).lineLimit(2)
-                                Text(session.updated.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .disabled(state.busy || state.importing)
-                        .swipeActions {
-                            Button("Delete", role: .destructive) {
-                                pendingHistoryDelete = session
-                                showDeleteChatConfirmation = true
-                            }
-                            .disabled(state.busy || state.importing)
-                        }
-                    }
+                    ForEach(saved) { historyRow($0, pinned: false) }
                     if page.hasOlder {
                         Button("Show older chats", systemImage: "clock.arrow.circlepath") { historyLimit += 8 }
                     }
@@ -916,7 +1230,84 @@ struct ChatScreen: View {
 }
 
 
+private struct BoltTemporaryChatScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var state = ChatState(temporarySession: true)
+    @FocusState private var composing: Bool
+
+    private var canSend: Bool {
+        let text = state.input.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !state.busy && !text.isEmpty && (state.hasModel || BoltQuickTool.parse(text) != nil)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                Label("Offline. Not saved in history or memory. Closing discards this chat.",
+                      systemImage: "lock.shield")
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("bolt-temporary-explanation")
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(state.entries) { entry in
+                                Text(entry.text)
+                                    .textSelection(.enabled)
+                                    .padding(12)
+                                    .frame(maxWidth: .infinity, alignment: entry.mine ? .trailing : .leading)
+                                    .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            Color.clear.frame(height: 1).id("temporary-latest")
+                        }
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: state.entries.count) { _, _ in proxy.scrollTo("temporary-latest", anchor: .bottom) }
+                }
+                Text(state.hasModel || !state.entries.isEmpty ? state.status :
+                     "The local model is unavailable. Try a calculation, or install a model in regular chat.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                HStack(alignment: .bottom) {
+                    TextField("Temporary message", text: $state.input, axis: .vertical)
+                        .lineLimit(1...4)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($composing)
+                        .accessibilityIdentifier("bolt-temporary-input")
+                    if state.busy {
+                        Button("Stop", action: state.cancel)
+                    } else {
+                        Button {
+                            composing = false
+                            state.prompt(mode: .offline)
+                        } label: {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.title2)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("Send temporary message")
+                        .accessibilityIdentifier("bolt-temporary-send")
+                        .disabled(!canSend)
+                    }
+                }
+            }
+            .padding()
+            .navigationTitle("Temporary Chat")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { state.cancel(); dismiss() }
+                        .accessibilityIdentifier("bolt-temporary-done")
+                }
+            }
+            .onAppear { state.refresh() }
+            .onDisappear { state.cancel() }
+        }
+    }
+}
+
 private struct BoltToolbox: View {
+    let openChat: () -> Void
     @State private var showToolFinder = false
     var body: some View {
         NavigationStack {
@@ -933,6 +1324,7 @@ private struct BoltToolbox: View {
                     }
                     .padding(.vertical, 7)
                 }
+                BoltV3ReferenceHub(openChat: openChat, openTools: { showToolFinder = true })
                 Section("Connect a device") {
                     NavigationLink { WindowsPeerScreen() } label: {
                         entry("Windows PC", "Check the connection and open supported apps.", "desktopcomputer", .blue)
@@ -972,7 +1364,15 @@ private struct BoltToolbox: View {
                     Label("35 built-in tools, no laptop required",systemImage:"iphone")
                 }
             }
-            .navigationTitle("Toolbox")
+            .navigationTitle("More")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        BoltV3Settings(openChat: openChat, openTools: { showToolFinder = true })
+                    } label: { Label("Settings", systemImage: "gearshape") }
+                       .accessibilityIdentifier("bolt-v3-settings")
+                }
+            }
             .sheet(isPresented: $showToolFinder) { BoltToolFinder() }
         }
     }
@@ -994,5 +1394,244 @@ private struct BoltToolbox: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityHint(detail)
+    }
+}
+
+private struct BoltV3ReferenceHub: View {
+    let openChat: () -> Void
+    let openTools: () -> Void
+    @State private var query = ""
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Section("Explore Bolt") {
+            TextField("Search categories", text: $query)
+                .accessibilityIdentifier("bolt-v3-catalog-search")
+            let items = BoltV3Catalog.work.filter { BoltV3Catalog.matches($0, query: query) }
+            if items.isEmpty {
+                Text("No matching categories. Try a shorter search.").foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
+                                          count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
+                    ForEach(items) { item in
+                        BoltV3RouteLink(item: item, openChat: openChat, openTools: openTools) {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Image(systemName: item.icon).foregroundStyle(BoltAppearance.aqua)
+                                Text(item.title).font(.headline).foregroundStyle(.primary)
+                                Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+                            .padding(12)
+                            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                            .accessibilityElement(children: .combine)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("bolt-v3-\(item.id)")
+                    }
+                }
+                .padding(.vertical, 4)
+                .accessibilityIdentifier("bolt-v3-catalog")
+            }
+        }
+    }
+}
+
+private struct BoltV3Settings: View {
+    let openChat: () -> Void
+    let openTools: () -> Void
+
+    var body: some View {
+        List {
+            Section("Bolt settings") {
+                ForEach(BoltV3Catalog.settings) { item in
+                    BoltV3RouteLink(item: item, openChat: openChat, openTools: openTools) {
+                        Label(item.title, systemImage: item.icon)
+                    }
+                    .accessibilityIdentifier("bolt-v3-setting-\(item.id)")
+                }
+            }
+        }
+        .navigationTitle("Settings")
+    }
+}
+
+private struct BoltV3RouteLink<LabelContent: View>: View {
+    let item: BoltV3Catalog
+    let openChat: () -> Void
+    let openTools: () -> Void
+    @ViewBuilder let label: () -> LabelContent
+
+    @ViewBuilder var body: some View {
+        switch item.route {
+        case .chat: Button(action: openChat, label: label)
+        case .tools: Button(action: openTools, label: label)
+        default: NavigationLink(destination: destination, label: label)
+        }
+    }
+
+    @ViewBuilder private func destination() -> some View {
+        switch item.route {
+        case .desk:
+            if item.id == "space" { BoltSpaceScreen() }
+            else { DeskScreen() }
+        case .studio: BoltStudioHome()
+        case .recipes: RecipeScreen()
+        case .skills: BoltSkillsScreen()
+        case .memory: BoltMemoryScreen()
+        case .windows: WindowsPeerScreen()
+        case .video: BoltVideoSaveScreen(initialURL: nil)
+        case .learn: LearnScreen()
+        case .generalSettings: BoltV3GeneralSettings()
+        case .dailyReview: BoltDailyReviewScreen()
+        case .browserSettings: BoltV3BrowserSettings()
+        case let .starter(title): BoltV3StarterScreen(title: title, help: item.detail)
+        case .chat, .tools: EmptyView()
+        }
+    }
+}
+
+private struct BoltV3BrowserSettings: View {
+    @AppStorage("bolt.search.includeAdultResults") private var includeAdultWebResults = false
+
+    var body: some View {
+        Form {
+            Section {
+                Button {
+                    includeAdultWebResults.toggle()
+                } label: {
+                    HStack {
+                        Text("SafeSearch").foregroundStyle(.primary)
+                        Spacer()
+                        Capsule()
+                            .fill(includeAdultWebResults ? Color.secondary.opacity(0.31) : Color.accentColor)
+                            .frame(width: 51, height: 31)
+                            .overlay(alignment: includeAdultWebResults ? .leading : .trailing) {
+                                Circle()
+                                    .fill(.white)
+                                    .frame(width: 25, height: 25)
+                                    .padding(3)
+                            }
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("bolt-v3-safe-search")
+                .accessibilityLabel("SafeSearch")
+                .accessibilityValue(includeAdultWebResults ? "Off" : "On")
+                .accessibilityHint("Changes filtering requested for Bolt browser searches.")
+                Text(includeAdultWebResults
+                    ? "Off. Bolt requests unfiltered DuckDuckGo results in Auto."
+                    : "On. Bolt requests DuckDuckGo’s moderate filtering in Auto.")
+            } footer: {
+                Text("Applies only to browser searches opened by Bolt. A provider, network, or device may still enforce its own filters. Does not change image or video generation. Offline never opens a web search.")
+            }
+        }
+        .navigationTitle("Browser")
+    }
+}
+
+private struct BoltV3StarterScreen: View {
+    let title: String
+    let help: String
+    @State private var draft: String
+
+    init(title: String, help: String) {
+        self.title = title
+        self.help = help
+        _draft = State(initialValue: BoltV3Catalog.starter(title))
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Text(help)
+                TextEditor(text: $draft).frame(minHeight: 190)
+                    .accessibilityLabel("Editable local draft")
+            } footer: {
+                Text("This draft stays on this iPhone unless you share it. Save or copy it before leaving.")
+            }
+            ShareLink(item: draft) { Label("Share or Save to Files", systemImage: "square.and.arrow.up") }
+            Button("Copy draft", systemImage: "doc.on.doc") { UIPasteboard.general.string = draft }
+        }
+        .navigationTitle(title)
+    }
+}
+
+private enum BoltV3AppearanceChoice: String, CaseIterable, Identifiable {
+    case system = "System", light = "Light", dark = "Dark"
+    var id: Self { self }
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+private struct BoltV3Home: View {
+    @EnvironmentObject private var network: BoltNetwork
+    let openChat: () -> Void
+    let openDesk: () -> Void
+    let openMore: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Label("Bolt", systemImage: "bolt.fill")
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .foregroundStyle(BoltAppearance.aqua)
+                    Text("Your chat, tools, and workspace.").foregroundStyle(.secondary)
+                    Label(network.mode == .offline ? "Offline · no internet requests" : "Auto · web tools available",
+                          systemImage: network.mode == .offline ? "wifi.slash" : "globe")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("bolt-home-current-mode")
+                }
+                Section("Start here") {
+                    Button("Continue chat", systemImage: "bubble.left.and.bubble.right", action: openChat)
+                    Button("Open local workspace", systemImage: "tray.full", action: openDesk)
+                    Button("Explore all categories", systemImage: "square.grid.2x2", action: openMore)
+                    NavigationLink {
+                        BoltV3GeneralSettings()
+                    } label: {
+                        Label("General settings", systemImage: "gearshape")
+                    }
+                }
+                Section("On this iPhone") {
+                    NavigationLink { BoltDailyReviewScreen() } label: { Label("Daily review", systemImage: "checklist") }
+                    NavigationLink { BoltMemoryScreen() } label: { Label("Saved memory", systemImage: "bookmark") }
+                    NavigationLink { LearnScreen() } label: { Label("Models and learning", systemImage: "cpu") }
+                }
+            }
+            .navigationTitle("Home")
+        }
+    }
+}
+
+private struct BoltV3GeneralSettings: View {
+    @AppStorage("bolt.appearance.scheme") private var appearance = BoltV3AppearanceChoice.dark
+    @AppStorage("bolt.chat.largeText") private var largeChatText = BoltCandidateDefaults.largeChatText
+
+    var body: some View {
+        Form {
+            Section("Appearance") {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(BoltV3AppearanceChoice.allCases) { choice in
+                        Text(choice.rawValue).tag(choice)
+                    }
+                }
+                .accessibilityIdentifier("bolt-v3-appearance")
+                Toggle("Larger chat text", isOn: $largeChatText)
+                    .accessibilityIdentifier("bolt-v3-larger-chat-text")
+            }
+            Section {
+                Text("These settings apply only to Bolt on this device.").foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("General")
     }
 }

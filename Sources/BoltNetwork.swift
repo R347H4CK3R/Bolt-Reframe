@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import Combine
 
 private final class BoltNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
@@ -6,6 +7,14 @@ private final class BoltNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
+}
+
+// AVAssetTrack is not Sendable in Swift 6. Keep all track objects within
+// nonisolated validation; the main-actor network service only gets success/error.
+private func verifyLocalVideoTracks(at file: URL) async throws {
+    let asset=AVURLAsset(url:file)
+    guard !(try await asset.loadTracks(withMediaType:.video)).isEmpty else { throw BoltVideoSaveError.server }
+    guard !(try await asset.loadTracks(withMediaType:.audio)).isEmpty else { throw BoltVideoSaveError.audio }
 }
 
 @MainActor
@@ -37,6 +46,17 @@ final class BoltNetwork: ObservableObject {
     }
 
     func latestPublicRelease(_ query: BoltReleaseQuery) async throws -> BoltRelease {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--bolt-release-delayed-fixture") {
+            let delay = Task<Void, Error> { try await Task.sleep(for:.seconds(10)) }
+            defer { delay.cancel() }
+            let token = try gate.begin { delay.cancel() }
+            defer { gate.end(token) }
+            try await delay.value
+            try gate.assertCurrent(token)
+            throw BoltConnectionError.response
+        }
+        #endif
         guard let url = query.url else {throw BoltReleaseError.unverified}
         var request = URLRequest(url:url)
         request.setValue("application/vnd.github+json",forHTTPHeaderField:"Accept")
@@ -101,6 +121,73 @@ final class BoltNetwork: ObservableObject {
                                acceptedCodes: ticketID == nil ? [201] : [200, 202])
     }
 
+    // These routes are called only by the visible, user-initiated Video Download UI.
+    func videoCandidates(at page: URL) async throws -> [URL] {
+        guard mode == .auto else { throw BoltConnectionError.offline }
+        guard BoltMediaSource.permitted(page) else { throw BoltConnectionError.response }
+        if BoltMediaSource.isVideoFile(page) { return [page] }
+        var request=URLRequest(url:page)
+        request.setValue("text/html",forHTTPHeaderField:"Accept")
+        let payload=try await fetch(request,maxBytes:BoltMediaSource.maximumPageBytes)
+        guard let html=String(data:payload,encoding:.utf8) else { throw BoltConnectionError.response }
+        return BoltMediaSource.candidates(in:html,at:page)
+    }
+
+    func saveVideoWithAudio(_ url: URL, progress: (Int, Int?) -> Void) async throws -> URL {
+        guard mode == .auto else { throw BoltConnectionError.offline }
+        guard BoltMediaSource.isVideoFile(url) else { throw BoltConnectionError.response }
+        let config=URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies=false
+        config.httpCookieStorage=nil
+        config.urlCredentialStorage=nil
+        config.urlCache=nil
+        config.timeoutIntervalForRequest=20
+        config.timeoutIntervalForResource=180
+        let session=URLSession(configuration:config,delegate:BoltNoRedirect(),delegateQueue:nil)
+        defer { session.invalidateAndCancel() }
+        let token=try gate.begin { session.invalidateAndCancel() }
+        defer { gate.end(token) }
+        let allowed=["video/mp4","video/quicktime","video/x-m4v","application/octet-stream"]
+        let (stream,response)=try await session.bytes(from:url)
+        try gate.assertCurrent(token)
+        guard let http=response as? HTTPURLResponse, http.statusCode==200,
+              let mime=http.mimeType?.lowercased(), allowed.contains(mime),
+              http.expectedContentLength <= Int64(BoltMediaSource.maximumMovieBytes)
+        else { throw BoltVideoSaveError.server }
+        let expected=http.expectedContentLength>0 ? Int(http.expectedContentLength) : nil
+        let file=FileManager.default.temporaryDirectory.appendingPathComponent("Bolt-Video-\(UUID().uuidString)."+url.pathExtension)
+        guard FileManager.default.createFile(atPath:file.path,contents:nil,attributes:[.protectionKey:FileProtectionType.complete])
+        else { throw BoltVideoSaveError.server }
+        var success=false
+        defer { if !success { try? FileManager.default.removeItem(at:file) } }
+        let out=try FileHandle(forWritingTo:file)
+        defer { try? out.close() }
+        var count=0
+        var chunk=Data()
+        let stride=262_144
+        chunk.reserveCapacity(stride)
+        for try await byte in stream {
+            count += 1
+            guard count<=BoltMediaSource.maximumMovieBytes else { throw BoltVideoSaveError.server }
+            chunk.append(byte)
+            if chunk.count==stride {
+                try gate.assertCurrent(token)
+                try out.write(contentsOf:chunk)
+                chunk.removeAll(keepingCapacity:true)
+                progress(count,expected)
+            }
+        }
+        try gate.assertCurrent(token)
+        if !chunk.isEmpty { try out.write(contentsOf:chunk) }
+        guard count>0, expected == nil || expected == count else { throw BoltVideoSaveError.server }
+        try out.close()
+        try await verifyLocalVideoTracks(at:file)
+        try gate.assertCurrent(token)
+        progress(count,expected)
+        success=true
+        return file
+    }
+
     private func fetch(_ request: URLRequest, maxBytes: Int, acceptedCodes: Set<Int> = [200]) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 7
@@ -163,6 +250,15 @@ enum BoltReferenceSearch {
     static func lookup(_ text: String, through network: BoltNetwork) async throws -> [BoltReference] {
         let q = text.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !q.isEmpty, q.count <= 350 else { throw BoltConnectionError.response }
+        #if DEBUG && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--bolt-wiki-no-connection-fixture") { throw URLError(.notConnectedToInternet) }
+        if args.contains("--bolt-wiki-delayed-fixture") {
+            try await Task.sleep(for:.seconds(3))
+            return [BoltReference(id:245, title:"Delayed fixture only", excerpt:"Synthetic response. No website was contacted.",
+                                  url:URL(string:"https://en.wikipedia.org/?curid=245")!)]
+        }
+        #endif
         var route = URLComponents()
         route.scheme = "https"
         route.host = "en.wikipedia.org"
@@ -188,5 +284,15 @@ enum BoltReferenceSearch {
             return BoltReference(id:page.pageid,title:String(page.title.prefix(120)),
                                  excerpt:String(info.prefix(510)),url:url)
         }.prefix(3))
+    }
+}
+
+enum BoltVideoSaveError: LocalizedError {
+    case server, audio
+    var errorDescription: String? {
+        switch self {
+        case .server: "This link did not provide a supported, complete video file. It may need a browser or permission."
+        case .audio: "The file has no audio track. Bolt did not keep it."
+        }
     }
 }
