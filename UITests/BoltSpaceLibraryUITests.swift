@@ -36,10 +36,23 @@ final class BoltSpaceLibraryUITests: XCTestCase {
         XCTAssertTrue(layout.waitForExistence(timeout: 10), "The Space tile did not open the library. UI: \(app.debugDescription)")
         let entry = app.descendants(matching: .any)["bolt-space-item-Notes:\(name)"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        app.buttons["Text files"].tap()
-        XCTAssertFalse(entry.exists)
-        app.buttons["Notes"].tap()
-        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        func selectFilter(_ title: String) {
+            let filter = app.buttons[title].firstMatch
+            XCTAssertTrue(filter.waitForExistence(timeout: 5), "Missing Space filter: \(title)")
+            XCTAssertTrue(filter.isHittable, "Space filter must be tappable: \(title)")
+            filter.tap()
+            let selected = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "selected == true"), object: filter)
+            XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed,
+                           "Space did not select filter: \(title)")
+        }
+        selectFilter("Text files")
+        let noteRemoved = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: entry)
+        XCTAssertEqual(XCTWaiter.wait(for: [noteRemoved], timeout: 5), .completed,
+                       "The Notes row must not exist with Text files selected")
+        selectFilter("Notes")
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), "The Notes filter must restore the same saved note")
         layout.tap()
         let grid = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "List view"), object: layout)
         XCTAssertEqual(XCTWaiter.wait(for: [grid], timeout: 5), .completed, "Must actually switch to grid")
