@@ -1,0 +1,24 @@
+name: Bolt pinned model Simulator backend pair
+on:
+  push:
+    branches: [qa/bolt-3-pinned-model-backend-pair]
+permissions:
+  contents: read
+jobs:
+  pair:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe' && github.ref == 'refs/heads/qa/bolt-3-pinned-model-backend-pair'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Compare matched baseline and Apple BLAS on fresh simulators
+        shell: bash
+        run: |
+          set -euo pipefail
+          exact_base=bd272798f7cc50fbbd33f4eb92d9b921c9b2053d
+          test "$(git rev-parse HEAD^)" = "$exact_base"
+          git diff --quiet "$exact_base" HEAD -- Sources Native UITests project.yml scripts/prepare-bundled-model.sh
+          bash scripts/run-simulator-backend-pair.sh

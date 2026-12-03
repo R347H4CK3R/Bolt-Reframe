@@ -51,6 +51,7 @@ def summarize(data):
     stages = [t for t in eligible if t[1] == first[1]]
     lines = [
         f"inference_timing=first_turn_observed cold={str(cold).lower()} wait_budget_ms={WAIT_BUDGET_MS}",
+        f"completed_answer_turns={len({t[1] for t in eligible if t[2] == 'answerEnd'})}",
     ]
     for mono, _, stage, elapsed in stages:
         lines.append(f"qa_stage={stage} elapsed_ms={elapsed} offset_from_wait_ms={mono - wait}\n".rstrip())
