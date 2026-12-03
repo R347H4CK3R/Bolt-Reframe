@@ -1,0 +1,29 @@
+name: Bolt v4 backend host verification
+on:
+  push:
+    branches: [qa/bolt-v4-backend-host]
+permissions:
+  contents: read
+concurrency:
+  group: bolt-v4-backend-host-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  host:
+    if: github.ref == 'refs/heads/qa/bolt-v4-backend-host'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Swift streaming and filesystem integrity acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc --version
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          swiftc -swift-version 6 -parse-as-library Sources/BoltStreamingDraft.swift Tests/BoltStreamingDraftChecks.swift -o "$scratch/draft"
+          "$scratch/draft"
+          swiftc -swift-version 6 -parse-as-library Sources/BoltModelCatalogPolicy.swift Sources/BoltModelStageVerifier.swift Tests/ModelStageVerifierChecks.swift -o "$scratch/stage"
+          "$scratch/stage"

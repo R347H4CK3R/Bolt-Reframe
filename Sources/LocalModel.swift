@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 
 private final class NativeHandle: @unchecked Sendable {
     let pointer: UnsafeMutableRawPointer
@@ -38,7 +39,10 @@ actor LocalModel {
         return new
     }
 
-    func answer(_ input: String, file: URL, workspace: URL, prior: [(String,String)], memories:[String]=[]) throws -> ModelReply {
+    /// Snapshots are optional, synchronous, transient draft text. Keep handlers
+    /// nonblocking; final classification and tool execution remain here.
+    func answer(_ input: String, file: URL, workspace: URL, prior: [(String,String)],
+                memories:[String]=[], onDraft: (@Sendable (String) -> Void)? = nil) throws -> ModelReply {
         try Task.checkCancellation()
         let native = try load(file)
         let tools = ToolCore(folder:workspace)
@@ -60,8 +64,9 @@ actor LocalModel {
         var toolTurn = BoltToolTurn()
         for round in 0..<3 {
             try Task.checkCancellation()
-            let response = try generate(base+"<|im_start|>assistant\n",using:native,
-                                        grammar:round==0 ? pack.grammarForExplicitCall(input) : nil)
+            let grammar = round == 0 ? pack.grammarForExplicitCall(input) : nil
+            let response = try generate(base+"<|im_start|>assistant\n", using: native,
+                                        grammar: grammar, onDraft: grammar == nil ? onDraft : nil)
             if let call = ToolCall.parse(response) {
                 guard toolTurn.claim(call) else {
                     return ModelReply(text:"I stopped because the model repeated a tool request. The results already collected are below.",trace:trace,embeddedToolCount:embedded)
@@ -119,7 +124,8 @@ actor LocalModel {
         return response
     }
 
-    private func generate(_ prompt: String, using native: NativeHandle, grammar: String?, maxTokens: Int32 = 320) throws -> String {
+    private func generate(_ prompt: String, using native: NativeHandle, grammar: String?,
+                          maxTokens: Int32 = 320, onDraft: (@Sendable (String) -> Void)? = nil) throws -> String {
         try Task.checkCancellation()
         // The synchronous native bridge calls this between prefill batches.
         let shouldCancel: @convention(c) () -> Int32 = {
@@ -139,6 +145,8 @@ actor LocalModel {
             throw OneKitError.message(start == -2 ? "That request is too long for this phone’s model window. Try a shorter one." : "The model could not process the prompt.")
         }
         var data = Data()
+        var draft = BoltStreamingDraft()
+        var lastDraftAt: UInt64 = 0
         var piece = [CChar](repeating:0,count:2048)
         for _ in 0..<Int(maxTokens) {
             try Task.checkCancellation()
@@ -147,7 +155,19 @@ actor LocalModel {
             }
             if count == 0 { break }
             guard count > 0, count <= piece.count else { throw OneKitError.message("The model stopped while generating.") }
-            data.append(contentsOf:piece.prefix(Int(count)).map { UInt8(bitPattern:$0) })
+            let chunk = piece.prefix(Int(count)).map { UInt8(bitPattern: $0) }
+            data.append(contentsOf: chunk)
+            if let onDraft {
+                draft.append(Data(chunk))
+                let now = DispatchTime.now().uptimeNanoseconds
+                // No actor hop or await while mutating the shared native handle.
+                if (lastDraftAt == 0 || now - lastDraftAt >= 80_000_000),
+                   let snapshot = draft.takeSnapshot() {
+                    try Task.checkCancellation()
+                    onDraft(snapshot)
+                    lastDraftAt = now
+                }
+            }
             if data.count >= 12_000 { break }
         }
         return String(decoding:data,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines)
