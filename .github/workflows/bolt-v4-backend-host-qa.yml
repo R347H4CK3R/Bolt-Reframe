@@ -27,3 +27,7 @@ jobs:
           "$scratch/draft"
           swiftc -swift-version 6 -parse-as-library Sources/BoltModelCatalogPolicy.swift Sources/BoltModelStageVerifier.swift Tests/ModelStageVerifierChecks.swift -o "$scratch/stage"
           "$scratch/stage"
+          swiftc -swift-version 6 -parse-as-library Sources/BoltModelCatalogPolicy.swift Sources/BoltModelRecommendation.swift Tests/ModelRecommendationChecks.swift -o "$scratch/recommend"
+          "$scratch/recommend"
+          swiftc -swift-version 6 -parse-as-library Sources/BoltRegularDraftGate.swift Tests/BoltRegularDraftGateChecks.swift -o "$scratch/turns"
+          "$scratch/turns"
