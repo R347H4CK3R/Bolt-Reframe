@@ -1,5 +1,8 @@
-vendor/
-build/
-Bolt.xcodeproj/
+.build/
+DerivedData/
+*.xcodeproj/
+*.xcresult/
+*.ipa
 *.gguf
-.DS_Store
+*.key
+*.mobileprovision

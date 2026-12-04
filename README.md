@@ -1,28 +1,3 @@
-# Bolt • local assistant and learning dashboard
+# FLASH
 
-A fresh iPhone app identity, separate from the old Bolt builds and from OneKit's already-delivered project. The assistant keeps Qwen and the existing local utilities on the phone. The laptop is optional and never required for chat or local tools.
-
-- **Assistant** runs Qwen3 4B with the original local utility engine. Its bundled model is read-only; local workspace files stay in the Bolt sandbox.
-- **Learn** imports a verified-format Windows training status JSON through Files. It shows benchmark counts and what changed, with an explicit *candidate only* state. This data is never executed and does not update the model.
-- **Toolbox** gives direct access to the existing note/file sandbox and the local tool recipe UI. It is not unrestricted Windows or macOS control.
-
-## Laptop to iPhone
-The Windows setup writes `status_latest.json` only after a bounded candidate run finishes. Share that single JSON privately to Files, open **Learn → Import laptop report**, and select the file. It checks the five fixed benchmark IDs and fingerprint, scores, consistency, and file size. This version does not open a network listener, automatically upload your data, or install weights. There is no verified training report to import until the first real laptop run succeeds.
-
-If a candidate improves a held-out check, that is evidence for that case only. A candidate becomes a phone model only through a separate reviewed GGUF export and import. A report is not signed attestation, internet credentials, or a model artifact.
-
-## Build Bolt 0.1.2 (3)
-Use a Mac with full Xcode selected, the iOS SDK, and XcodeGen. The laptop trainer and any new trained checkpoint are not required.
-
-```sh
-python3 Tests/test_build_contract.py
-./scripts/test-core.sh
-swiftc -swift-version 6 Sources/LearningReport.swift Tests/LearningReportTests.swift -o /tmp/bolt-receipt-check
-/tmp/bolt-receipt-check
-./scripts/build-ipa.sh --compile-only
-./scripts/build-ipa.sh --full
-```
-
-Compile-only verifies the unsigned native ARM64 executable and writes `build/native-compile.txt` without downloading the 2.5 GB Qwen file. It does not create an IPA. Full build adds the exact pinned model after compilation and verifies its SHA-256 from inside `build/Bolt-Bundled-unsigned.ipa`. A valid pre-staged stock GGUF can be supplied with `ONEKIT_STOCK_MODEL=/absolute/path/to/file.gguf`. For private GitHub Actions use the manual workflow after checking remaining macOS runner allowance and a no-overage budget; full IPA upload is off by default. A Mac running the full command locally can retain the large IPA without a workflow artifact.
-
-**Verification boundary:** The inherited Evidence folder covers original OneKit tests. This revision passed Linux build-contract and shell checks, not an Xcode compile or iPhone test. No new model weights are needed or substituted; laptop training is independent.
+An early, native iPhone project for a local-first assistant workstation. This checkpoint is source only. It contains a separate local workspace and a typed arithmetic broker and user-confirmed Calculator source, not a tested AI app or virtual desktop. See PROJECT_STATE.md and ACCEPTANCE_TESTS.md for evidence and the supported build/test path. No account, external service, personal data or old Bolt install is required to inspect this source.

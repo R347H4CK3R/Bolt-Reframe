@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "version": "1.0.0",
+  "release": false,
+  "capabilities": [
+    {
+      "id": "workspace.tasks",
+      "status": "implemented-source",
+      "verification": "Linux Foundation storage fixture passed; native iOS UI pending"
+    },
+    {
+      "id": "tools.arithmetic",
+      "status": "integrated-source",
+      "verification": "six Linux Swift broker tests passed; native iOS UI pending"
+    },
+    {
+      "id": "model.local.inference",
+      "status": "evaluation",
+      "verification": "not tested on iPhone"
+    },
+    {
+      "id": "desktop.linux",
+      "status": "feasibility",
+      "verification": "Linux-host TCG kernel boot only"
+    },
+    {
+      "id": "research.browser",
+      "status": "not-implemented"
+    },
+    {
+      "id": "memory.encrypted",
+      "status": "not-implemented"
+    }
+  ]
+}

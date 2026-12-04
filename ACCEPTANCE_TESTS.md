@@ -1,0 +1,5 @@
+# Acceptance tests
+
+Current source fixture: python3 flash/Tests/test_shell_contract.py. Host Swift fixtures: swift test --package-path flash/FlashCore; compile and run flash/Tests/FlashWorkspaceChecks.swift with FlashWorkspaceStore.swift. Native entry point: generate the Xcode project with reviewed XcodeGen and run FLASH scheme's FlashShellUITests on a disposable iPhone 16 Plus simulator; then repeat device checks on authorized hardware.
+
+Next physical matrix: airplane-mode local reply + Stop + history; multiple-source cited research; guest boot, GUI, authorized network, terminal/file/next boot persistence and takeover; repository seeded fix with actual tests; interruption after checkpoint without duplicate action; prompt injection, scope denial, archive traversal, credential redaction; offline voice and interruption/Bluetooth; memory import/search/edit/delete across restart; actual artifact validation; install/update/rollback per signer/container. Integrated demo combines research, guest coding, test failure/repair and workspace recovery. None of these is satisfied by a source test.

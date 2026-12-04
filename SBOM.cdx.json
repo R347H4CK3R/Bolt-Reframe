@@ -1,0 +1,30 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "FLASH",
+      "version": "1.0.0-source-checkpoint"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "Apple SwiftUI",
+      "description": "Apple platform SDK, not bundled third-party open-source code"
+    },
+    {
+      "type": "library",
+      "name": "Apple Foundation",
+      "description": "Apple platform SDK; Swift Corelibs Foundation used only by Linux host verification when available"
+    },
+    {
+      "type": "library",
+      "name": "FlashCore",
+      "version": "0.0.1",
+      "description": "First-party Swift source, no external package dependencies"
+    }
+  ]
+}

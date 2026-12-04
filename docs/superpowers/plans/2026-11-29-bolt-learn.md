@@ -1,2 +1,0 @@
-# Bolt Learn Refresh
-Keep the standalone iPhone model and tools under a new app identity. Add native Assistant, Learn and Toolbox surfaces. Learn imports one local status readout from the laptop's holdout comparison and never installs weights, runs content, or asserts iPhone training. Plain file transfer for the first pass; no automatically exposed listener, accounts or dependency on laptop for phone chat. Rank a report by benchmark precision and mark candidate-only. Test invalid input and renderer/build on macOS before an installable delivery.
