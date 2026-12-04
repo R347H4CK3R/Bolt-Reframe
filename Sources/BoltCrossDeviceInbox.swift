@@ -2,7 +2,7 @@ import SwiftUI
 import Security
 
 private enum BoltInboxKeychain {
-    static let service = "com.nickel.boltreframe.cross-device-inbox"
+    static let service = "com.nickel.bolt-v4-physical-qa.cross-device-inbox"
     static func key(_ host: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service, kSecAttrAccount as String: host]

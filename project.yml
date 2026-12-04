@@ -37,18 +37,13 @@ targets:
     info:
       path: build/generated/Bolt-Info.plist
       properties:
-        CFBundleDisplayName: Bolt v4
+        CFBundleDisplayName: Bolt v4 QA
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
         NSMicrophoneUsageDescription: Bolt listens only when you start a voice conversation in the foreground.
         NSSpeechRecognitionUsageDescription: Bolt turns your speech into text on this iPhone for offline voice conversations.
         UILaunchScreen: {}
-        CFBundleURLTypes:
-          - CFBundleURLName: com.nickel.boltreframe.shortcuts
-            CFBundleURLSchemes: [boltreframe]
-        UIBackgroundModes: [fetch]
-        BGTaskSchedulerPermittedIdentifiers: [com.nickel.boltreframe.memory-refresh]
     dependencies:
       - package: AppleStableDiffusion
         product: StableDiffusion
@@ -56,7 +51,7 @@ targets:
         embed: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.nickel.boltreframe
+        PRODUCT_BUNDLE_IDENTIFIER: com.nickel.bolt-v4-physical-qa
         PRODUCT_NAME: Bolt
         MARKETING_VERSION: "4.0.0"
         CURRENT_PROJECT_VERSION: "20"
@@ -75,7 +70,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Bolt
-        PRODUCT_BUNDLE_IDENTIFIER: com.nickel.boltreframe.UITests
+        PRODUCT_BUNDLE_IDENTIFIER: com.nickel.bolt-v4-physical-qa.UITests
 schemes:
   Bolt:
     build:

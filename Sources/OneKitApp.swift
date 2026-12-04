@@ -1,5 +1,4 @@
 import SwiftUI
-import BackgroundTasks
 import UniformTypeIdentifiers
 import UIKit
 
@@ -55,7 +54,6 @@ struct BoltApp: App {
                     .environmentObject(memory)
             }
             .task(id:scenePhase) {
-                if scenePhase == .background {memory.schedule(network.mode)}
                 guard scenePhase == .active else {return}
                 _ = BoltDailyReview.refreshIfDue()
                 while !Task.isCancelled {
@@ -64,22 +62,6 @@ struct BoltApp: App {
                     catch {break}
                 }
             }
-            .onChange(of:network.generation) { _,_ in memory.schedule(network.mode) }
-            .onOpenURL { url in
-                switch BoltLaunchDestination.parse(url) {
-                case .assistant: tab = .assistant
-                case .desk: showRootDesk = true
-                case nil: break
-                }
-            }
-        }
-        .backgroundTask(.appRefresh(BoltMemoryState.refreshID)) {
-            // A system refresh request is one-shot. Requeue before cancellable work.
-            await memory.schedule(network.mode)
-            if let report = BoltDailyReview.refreshIfDue() {
-                await BoltDailyReviewNotification.announce(report)
-            }
-            await memory.refresh(through:network,limit:2)
         }
     }
 }
@@ -175,7 +157,7 @@ private final class ChatState: ObservableObject {
         guard !ephemeralChat else { return }
         #if DEBUG && targetEnvironment(simulator)
         if let value = ProcessInfo.processInfo.environment["BOLT_CHAT_TEST_NAMESPACE"], let id = UUID(uuidString: value),
-           let testDefaults = UserDefaults(suiteName: "com.nickel.boltreframe.chat.test.\(id.uuidString)") {
+           let testDefaults = UserDefaults(suiteName: "com.nickel.bolt-v4-physical-qa.chat.test.\(id.uuidString)") {
             historyDefaults = testDefaults
         }
         #endif

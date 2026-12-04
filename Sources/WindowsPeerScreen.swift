@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 private enum BoltPeerVault {
     static let identity: [String:Any] = [kSecClass as String:kSecClassGenericPassword,
-                                          kSecAttrService as String:"com.nickel.boltreframe.windows-peer",
+                                          kSecAttrService as String:"com.nickel.bolt-v4-physical-qa.windows-peer",
                                           kSecAttrAccount as String:"active"]
     static func read() -> BoltPeerIdentity? {
         var query = identity

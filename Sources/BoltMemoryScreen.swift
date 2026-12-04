@@ -1,10 +1,8 @@
 import SwiftUI
-import BackgroundTasks
 import UIKit
 
 @MainActor
 final class BoltMemoryState: ObservableObject {
-    static let refreshID = "com.nickel.boltreframe.memory-refresh"
     @Published private(set) var value:BoltMemory?
     @Published private(set) var problem:String?
     @Published private(set) var checking = false
@@ -81,26 +79,10 @@ final class BoltMemoryState: ObservableObject {
         }
     }
 
-    func schedule(_ mode:BoltConnectionMode) {
-        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier:Self.refreshID)
-        let hasOnlineWork = mode == .auto && (value.map { !$0.watches.isEmpty || !$0.articles.isEmpty } ?? false)
-        guard let requestDate = BoltDailyReview.backgroundRequestDate(hasOnlineWork: hasOnlineWork) else {
-            backgroundNote=nil
-            return
-        }
-        guard UIApplication.shared.backgroundRefreshStatus == .available else {
-            backgroundNote="Background refresh is off. Bolt checks when you open it."
-            return
-        }
-        let later=BGAppRefreshTaskRequest(identifier:Self.refreshID)
-        later.earliestBeginDate=requestDate
-        do {
-            try BGTaskScheduler.shared.submit(later)
-            backgroundNote=nil
-        } catch {
-            backgroundNote="Background scheduling is unavailable here. Bolt checks when you open it."
-        }
+    func schedule(_: BoltConnectionMode) {
+        backgroundNote = "This foreground QA build does not use background scheduling."
     }
+
 }
 
 struct BoltMemoryScreen: View {

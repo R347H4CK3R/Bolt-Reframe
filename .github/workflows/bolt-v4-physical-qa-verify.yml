@@ -1,0 +1,53 @@
+name: Bolt v4 physical QA build verification
+on:
+  push:
+    branches: [qa/bolt-v4-physical-package-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe' && !github.event.repository.private && github.ref == 'refs/heads/qa/bolt-v4-physical-package-check'
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify app identity, package and archive without retaining artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(uname -m)" = arm64
+          root="$(mktemp -d)"
+          trap 'rm -rf "$root"' EXIT
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          test "${sdk%%.*}" -ge 26
+          python3 Tests/ReleaseChecks/test_bolt_physical_qa_archive.py
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          bash scripts/setup-framework.sh
+          xcodegen generate
+          if ! xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath "$root/derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            build > "$root/build.log" 2>&1; then
+            echo "Native QA compile failed."
+            exit 1
+          fi
+          app="$root/derived/Build/Products/Release-iphoneos/Bolt.app"
+          test "$(lipo -archs "$app/Bolt")" = arm64
+          xcrun vtool -show-build "$app/Bolt" | grep -E 'platform IOS$' >/dev/null
+          echo "Native ARM64 iPhone QA compilation passed."
+          python3 - "$app" "$root/receipt.json" <<'PY'
+          import hashlib, json, pathlib, sys
+          app, receipt = map(pathlib.Path, sys.argv[1:])
+          proof = {"base":"8a58879ca8ad2200bb41f13abccb172c902642b7",
+                   "overlaySHA256":"8c7b269b33f385064f8680929230e6dd215aab22cd6f1dbad3c2b8e1ac9749cf"}
+          for key, name in (("boltSHA256","Bolt"), ("infoPlistSHA256","Info.plist")):
+              with (app / name).open("rb") as source_file:
+                  proof[key] = hashlib.file_digest(source_file, "sha256").hexdigest()
+          receipt.write_text(json.dumps(proof))
+          PY
+          python3 scripts/package-bolt-v4-physical-qa.py "$app" "$root/receipt.json" "$root/package"
+          (cd "$root/package" && shasum -c Bolt-v4-Physical-QA.ipa.sha256 && wc -c < Bolt-v4-Physical-QA.ipa)
