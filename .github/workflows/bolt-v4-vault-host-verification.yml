@@ -1,0 +1,36 @@
+name: Bolt v4 vault synthetic host verification
+on:
+  push:
+    branches: [qa/bolt-v4-vault-host]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe' && !github.event.repository.private && github.ref == 'refs/heads/qa/bolt-v4-vault-host'
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run isolated synthetic vault tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          qa="$(mktemp -d)"
+          trap 'rm -rf "$qa"' EXIT
+          mkdir -p "$qa/Sources/Bolt" "$qa/Tests/BoltTests"
+          cp Tests/HostVault/BoltEncryptedStorageFoundation.swift "$qa/Sources/Bolt/"
+          cp Tests/HostVault/BoltEncryptedStorageFoundationTests.swift "$qa/Tests/BoltTests/"
+          cat > "$qa/Package.swift" <<'SWIFT'
+          // swift-tools-version: 5.9
+          import PackageDescription
+          let package = Package(name: "BoltVaultHostQA", platforms: [.macOS(.v13)], targets: [
+              .target(name: "Bolt", linkerSettings: [.linkedFramework("Security")]),
+              .testTarget(name: "BoltTests", dependencies: ["Bolt"])
+          ])
+          SWIFT
+          xcrun swiftc -swift-version 6 -typecheck "$qa/Sources/Bolt/BoltEncryptedStorageFoundation.swift"
+          xcrun swift test --package-path "$qa" --scratch-path "$qa/.build" --filter BoltEncryptedStorageFoundationTests | tee "$qa/result"
+          grep -F 'Executed 3 tests, with 0 failures (0 unexpected)' "$qa/result"
