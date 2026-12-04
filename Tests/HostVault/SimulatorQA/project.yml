@@ -30,6 +30,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.nickel.boltreframe.VaultFoundationQA
         PRODUCT_NAME: VaultFoundationQA
         PRODUCT_MODULE_NAME: Bolt
+        ENABLE_DEBUG_DYLIB: NO
         ENABLE_TESTABILITY: YES
         SWIFT_VERSION: "6.0"
         CODE_SIGN_ENTITLEMENTS: VaultFoundationQA.entitlements

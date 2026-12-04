@@ -30,4 +30,5 @@ jobs:
           print(max(rows, key=lambda r: tuple(int(n) for n in r["version"].split(".")))["identifier"])
           ')"
           python3 Tests/HostVault/SimulatorQA/test_validate.py
+          python3 Tests/HostVault/SimulatorQA/test_sim_ent.py
           bash Tests/HostVault/SimulatorQA/run.sh Tests/HostVault com.apple.CoreSimulator.SimDeviceType.iPhone-16-Plus "$runtime"

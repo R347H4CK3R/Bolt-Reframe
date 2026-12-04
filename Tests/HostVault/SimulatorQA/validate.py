@@ -4,6 +4,7 @@ import plistlib
 import re
 import sys
 from pathlib import Path
+from sim_ent import UniqueDict, inspect
 
 APP = "com.nickel.boltreframe.VaultFoundationQA"
 GROUP = "BOLTVAULTQ." + APP
@@ -16,7 +17,7 @@ def require(condition, reason):
         raise ValueError(reason)
 
 def entitlement_plist(raw):
-    return plistlib.loads(raw) if raw.strip() else {}
+    return plistlib.loads(raw, dict_type=UniqueDict) if raw.strip() else {}
 
 def signature(details, label):
     lines = details.splitlines()
@@ -24,8 +25,7 @@ def signature(details, label):
     require(not any(line.startswith("Authority=") for line in lines), label + ": credentialed identity")
     require("TeamIdentifier=not set" in lines, label + ": unexpected signing team")
 
-def products(folder):
-    expected_host = {"application-identifier": GROUP, "keychain-access-groups": [GROUP]}
+def products(folder, host, tests):
     for label, bundle in (("host", APP), ("tests", APP + ".Tests")):
         product = plistlib.loads((folder / (label + ".info.plist")).read_bytes())
         require(product.get("CFBundleIdentifier") == bundle, label + ": wrong bundle")
@@ -36,10 +36,13 @@ def products(folder):
                                (folder / (label + ".build.txt")).read_text(), re.M)
         require(platforms and set(platforms) == {"IOSSIMULATOR"}, label + ": wrong Mach-O platform")
         ent = entitlement_plist((folder / (label + ".entitlements.plist")).read_bytes())
-        require(type(ent) is dict, label + ": invalid entitlement dictionary")
+        require(isinstance(ent, dict), label + ": invalid entitlement dictionary")
         tls = ent.pop("get-task-allow", None)
         require(tls is None or type(tls) is bool, label + ": malformed debug entitlement")
-        require(ent == (expected_host if label == "host" else {}), label + ": unexpected effective entitlements")
+        require(ent == {}, label + ": unexpected signed entitlements")
+        binary = host if label == "host" else tests
+        require(0 < binary.stat().st_size <= 16 * 1024 * 1024, label + ": unexpected binary size")
+        inspect(binary.read_bytes(), hosted_test=(label == "tests"))
 
 def results(summary, tree):
     for key, value in (("passedTests", 1), ("failedTests", 0), ("skippedTests", 0),
@@ -61,10 +64,11 @@ def results(summary, tree):
     require(node.get("result") == "Passed", "not a positive native result")
 
 def main():
-    mode, location = sys.argv[1:]
+    mode, location, *binaries = sys.argv[1:]
     folder = Path(location)
     if mode == "products":
-        products(folder)
+        require(len(binaries) == 2, "exact host and test executables required")
+        products(folder, *map(Path, binaries))
         print("PASS: simulator host and hosted test signing boundaries")
     elif mode == "result":
         results(json.loads((folder / "summary.json").read_text()),

@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 import plistlib
+from test_sim_ent import host
+from sim_ent import MACH_HEADER, SEGMENT, TEXT_SEG
 
 from validate import APP, GROUP, CASE, METHOD, products, results
 
@@ -37,18 +39,26 @@ class ValidatorChecks(unittest.TestCase):
                     "CFBundleIdentifier": bundle, "CFBundleSupportedPlatforms": ["iPhoneSimulator"]}))
                 (p / (label + ".signature.txt")).write_text("Signature=adhoc\nTeamIdentifier=not set\n")
                 (p / (label + ".build.txt")).write_text("platform IOSSIMULATOR\n")
-                (p / (label + ".entitlements.plist")).write_bytes(plistlib.dumps(
-                    trusted if label == "host" else {}))
-            products(p)
+                (p / (label + ".entitlements.plist")).write_bytes(plistlib.dumps({}))
+            host_exe, test_exe = p / "host-bin", p / "tests-bin"
+            host_exe.write_bytes(host(plistlib.dumps(trusted)))
+            n = MACH_HEADER.size + SEGMENT.size
+            test_exe.write_bytes(MACH_HEADER.pack(0xfeedfacf, 0x100000c, 0, 8, 1, SEGMENT.size, 0, 0)
+                + SEGMENT.pack(0x19, SEGMENT.size, TEXT_SEG, 0, n, 0, n, 7, 5, 0, 0))
+            products(p, host_exe, test_exe)
             for changed in [{}, {**trusted, "keychain-access-groups": [GROUP, "TEAM123456.com.nickel.boltreframe"]},
                             {**trusted, "com.apple.security.application-groups": ["group.private"]}]:
                 with self.subTest(changed=changed), self.assertRaises(ValueError):
-                    (p / "host.entitlements.plist").write_bytes(plistlib.dumps(changed))
-                    products(p)
+                    host_exe.write_bytes(host(plistlib.dumps(changed)))
+                    products(p, host_exe, test_exe)
+            host_exe.write_bytes(host(plistlib.dumps(trusted)))
             (p / "host.entitlements.plist").write_bytes(plistlib.dumps(trusted))
+            with self.assertRaisesRegex(ValueError, "unexpected signed entitlements"):
+                products(p, host_exe, test_exe)
+            (p / "host.entitlements.plist").write_bytes(plistlib.dumps({}))
             (p / "tests.build.txt").write_text("platform IOS\n")
-            with self.assertRaises(ValueError):
-                products(p)
+            with self.assertRaisesRegex(ValueError, "wrong Mach-O platform"):
+                products(p, host_exe, test_exe)
 
 
 if __name__ == "__main__":

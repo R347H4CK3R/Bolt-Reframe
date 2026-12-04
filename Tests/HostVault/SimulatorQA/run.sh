@@ -34,8 +34,8 @@ pin() {
 }
 pin BoltEncryptedStorageFoundation.swift 8e084e0df6c9f474d0be2235b8ca306ad3f41da9
 pin BoltEncryptedStorageFoundationTests.swift 074696ba2fcd95dcc5b5b7a8611f7196f1c19c2d
-cp "$here/Host.swift" "$here/project.yml" "$here/VaultFoundationQA.entitlements" "$here/validate.py" "$tmp/"
-(cd "$tmp" && shasum -a 256 Inputs/*.swift Host.swift project.yml VaultFoundationQA.entitlements validate.py)
+cp "$here/Host.swift" "$here/project.yml" "$here/VaultFoundationQA.entitlements" "$here/validate.py" "$here/sim_ent.py" "$tmp/"
+(cd "$tmp" && shasum -a 256 Inputs/*.swift Host.swift project.yml VaultFoundationQA.entitlements validate.py sim_ent.py)
 shasum -a 256 "$here/run.sh"
 cd "$tmp"
 xcodegen generate --spec project.yml || fail "detached XcodeGen wiring could not be generated"
@@ -67,7 +67,7 @@ capture() {
 }
 capture host "$app" "$app/VaultFoundationQA"
 capture tests "$hosted" "$hosted/VaultFoundationQATests"
-python3 validate.py products "$tmp/evidence" || fail "Simulator signing/entitlement isolation not established; no native test ran"
+python3 validate.py products "$tmp/evidence" "$app/VaultFoundationQA" "$hosted/VaultFoundationQATests" || fail "Simulator signing/entitlement isolation not established; no native test ran"
 
 xcrun simctl boot "$udid" || fail "fresh Simulator could not boot"
 xcrun simctl bootstatus "$udid" -b || fail "fresh Simulator could not become ready"
