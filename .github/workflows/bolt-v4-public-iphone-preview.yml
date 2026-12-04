@@ -1,0 +1,118 @@
+name: Publish explicitly approved Bolt v4 iPhone preview
+on:
+  push:
+    branches: [qa/bolt-v4-public-iphone-preview]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe' && !github.event.repository.private && github.ref == 'refs/heads/qa/bolt-v4-public-iphone-preview'
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify public preview identity and archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(uname -m)" = arm64
+          root="$(mktemp -d)"
+          trap 'rm -rf "$root"' EXIT
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          test "${sdk%%.*}" -ge 26
+          python3 Tests/ReleaseChecks/test_bolt_physical_qa_archive.py
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          bash scripts/setup-framework.sh
+          xcodegen generate
+          if ! xcodebuild -project Bolt.xcodeproj -scheme Bolt -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath "$root/derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            build > "$root/build.log" 2>&1; then
+            echo "Native QA compile failed."
+            exit 1
+          fi
+          app="$root/derived/Build/Products/Release-iphoneos/Bolt.app"
+          test "$(lipo -archs "$app/Bolt")" = arm64
+          xcrun vtool -show-build "$app/Bolt" | grep -E 'platform IOS$' >/dev/null
+          echo "Native ARM64 iPhone QA compilation passed."
+          python3 - "$app" "$root/receipt.json" <<'PY'
+          import hashlib, json, pathlib, sys
+          app, receipt = map(pathlib.Path, sys.argv[1:])
+          proof = {"base":"8a58879ca8ad2200bb41f13abccb172c902642b7",
+                   "overlaySHA256":"8c7b269b33f385064f8680929230e6dd215aab22cd6f1dbad3c2b8e1ac9749cf"}
+          for key, name in (("boltSHA256","Bolt"), ("infoPlistSHA256","Info.plist")):
+              with (app / name).open("rb") as source_file:
+                  proof[key] = hashlib.file_digest(source_file, "sha256").hexdigest()
+          receipt.write_text(json.dumps(proof))
+          PY
+          python3 scripts/package-bolt-v4-physical-qa.py "$app" "$root/receipt.json" "$root/package"
+          (cd "$root/package" && shasum -c Bolt-v4-Physical-QA.ipa.sha256 && wc -c < Bolt-v4-Physical-QA.ipa)
+          mkdir "$RUNNER_TEMP/bolt-preview-release"
+          cp "$root/package/Bolt-v4-Physical-QA.ipa" "$root/package/Bolt-v4-Physical-QA.ipa.sha256" "$RUNNER_TEMP/bolt-preview-release/"
+      - name: Transfer only the approved preview and checksum
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bolt-v4-iphone-preview
+          path: |
+            ${{ runner.temp }}/bolt-preview-release/Bolt-v4-Physical-QA.ipa
+            ${{ runner.temp }}/bolt-preview-release/Bolt-v4-Physical-QA.ipa.sha256
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+  publish:
+    needs: verify
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe' && !github.event.repository.private && github.ref == 'refs/heads/qa/bolt-v4-public-iphone-preview'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: bolt-v4-iphone-preview
+          path: ${{ runner.temp }}/bolt-approved-public-upload
+      - name: Publish a distinct non-latest prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/bolt-approved-public-upload"
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 2
+          test "$(wc -l < Bolt-v4-Physical-QA.ipa.sha256)" -eq 1
+          grep -Ex '[[:xdigit:]]{64}  Bolt-v4-Physical-QA[.]ipa' Bolt-v4-Physical-QA.ipa.sha256 >/dev/null
+          sha256sum -c Bolt-v4-Physical-QA.ipa.sha256
+          python3 - <<'PYTHON'
+          import pathlib, plistlib, zipfile
+          path = pathlib.Path("Bolt-v4-Physical-QA.ipa")
+          assert 0 < path.stat().st_size <= 50_000_000
+          root = "Payload/Bolt.app/"
+          with zipfile.ZipFile(path) as archive:
+              assert archive.testzip() is None
+              names = archive.namelist()
+              assert all(name.startswith(root) and ".." not in pathlib.PurePosixPath(name).parts for name in names)
+              assert len(set(names)) == len(names)
+              assert not any(name.lower().endswith((".gguf", ".mobileprovision")) for name in names)
+              info = plistlib.loads(archive.read(root + "Info.plist"))
+              assert info["CFBundleIdentifier"] == "com.nickel.bolt-v4-physical-qa"
+              assert info["CFBundleDisplayName"] == "Bolt v4 QA"
+              assert info["CFBundleShortVersionString"] == "4.0.0" and info["CFBundleVersion"] == "20"
+              assert info["MinimumOSVersion"] == "26.0"
+          PYTHON
+          tag="v4.0.0-physical-qa.1"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "That prerelease already exists. Refusing to overwrite it."
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/bolt-preview-notes.md" <<'MARKDOWN'
+          Public test preview for iPhone, not the finished Bolt v4 release. This unsigned iOS 26+ ARM64 IPA uses a separate app ID and does not distribute model weights. Install only with a compatible sideloading setup and a spare app slot, then import the pinned Qwen 4B GGUF separately. If the installer offers to update or replace Bolt v3, stop.
+
+          The package was compiled for iPhone and verified for archive integrity. Physical installation, full model reply completion, and cancellation are not yet verified. This preview does not update the Strata catalog.
+          MARKDOWN
+          gh release create "$tag" Bolt-v4-Physical-QA.ipa Bolt-v4-Physical-QA.ipa.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Bolt v4 iPhone Test Preview 1" --notes-file "$RUNNER_TEMP/bolt-preview-notes.md"
