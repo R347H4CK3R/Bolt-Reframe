@@ -77,6 +77,11 @@ OKModel ok_model_open(const char *path, int32_t gpu_layers) {
 
 int32_t ok_model_open_cancellable(const char *path, int32_t gpu_layers,
                                   OKShouldCancel should_cancel, OKModel *out_model) {
+    return ok_model_open_probed(path, gpu_layers, should_cancel, out_model, nullptr);
+}
+
+int32_t ok_model_open_probed(const char *path, int32_t gpu_layers,
+                             OKShouldCancel should_cancel, OKModel *out_model, OKInferenceProbe probe) {
     if (!out_model) return LoadFailed;
     *out_model = nullptr;
     if (!path) return LoadFailed;
@@ -112,6 +117,7 @@ int32_t ok_model_open_cancellable(const char *path, int32_t gpu_layers,
         mp.progress_callback_user_data = gate;
     }
     s->model = llama_model_load_from_file(path, mp);
+    if (probe && s->model) probe(OK_PROBE_MODEL_LOADED);
     if (canceled()) return gate->failure();
     if (!s->model) return LoadFailed;
     s->vocab = llama_model_get_vocab(s->model);
@@ -123,6 +129,7 @@ int32_t ok_model_open_cancellable(const char *path, int32_t gpu_layers,
     cp.n_threads = 4;
     cp.n_threads_batch = 4;
     s->context = llama_init_from_model(s->model, cp);
+    if (probe && s->context) probe(OK_PROBE_CONTEXT_READY);
     if (canceled()) return gate->failure();
     if (!s->context || !s->vocab) return LoadFailed;
     s->sampler = llama_sampler_init_greedy();
@@ -182,11 +189,16 @@ int32_t ok_prompt_begin_cancellable(OKModel model, const char *utf8, int32_t lim
 }
 
 int32_t ok_next_piece(OKModel model, char *out, int32_t capacity) {
+    return ok_next_piece_probed(model, out, capacity, nullptr);
+}
+
+int32_t ok_next_piece_probed(OKModel model, char *out, int32_t capacity, OKInferenceProbe probe) {
     auto *s = static_cast<Session *>(model);
     if (!s || !out || capacity < 256) return -1;
     if (s->remaining <= 0) return 0;
     for (int32_t i = 0; i < 16; ++i) {
         llama_token t = llama_sampler_sample(s->sampler, s->context, -1);
+        if (probe && i == 0) probe(OK_PROBE_NATIVE_SAMPLE);
         if (llama_vocab_is_eog(s->vocab, t)) { s->remaining = 0; return 0; }
         auto n = llama_token_to_piece(s->vocab, t, out, capacity, 0, false);
         if (n < 0) return -2;

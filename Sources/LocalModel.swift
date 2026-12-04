@@ -1,5 +1,34 @@
 import Foundation
 import Dispatch
+#if DEBUG && targetEnvironment(simulator)
+import OSLog
+
+private enum BoltSimulatorInferenceProbe {
+    enum Stage: String {
+        case openBegin = "open_begin", modelLoaded = "model_loaded"
+        case contextReady = "context_ready", openReturn = "open_return"
+        case prefillBegin = "prefill_begin", prefillReturn = "prefill_return"
+        case firstNativeSample = "first_native_sample", firstSwiftPiece = "first_swift_piece"
+        case firstEligibleDraft = "first_eligible_draft", cachedModel = "cached_model"
+    }
+
+    private static let logger = Logger(subsystem: "com.nickel.boltreframe", category: "SimulatorInferenceProbe")
+    static var enabled: Bool { ProcessInfo.processInfo.environment["BOLT_INFERENCE_PROBE"] == "1" }
+    static func mark(_ stage: Stage) {
+        // Uptime is monotonic elapsed time from boot; collector computes stage deltas.
+        logger.notice("bolt_inference_stage=\(stage.rawValue, privacy: .public) uptime_ns=\(DispatchTime.now().uptimeNanoseconds, privacy: .public)")
+    }
+
+    static let nativeCheckpoint: @convention(c) (Int32) -> Void = { value in
+        switch value {
+        case 1: BoltSimulatorInferenceProbe.mark(.modelLoaded)
+        case 2: BoltSimulatorInferenceProbe.mark(.contextReady)
+        case 3: BoltSimulatorInferenceProbe.mark(.firstNativeSample)
+        default: break
+        }
+    }
+}
+#endif
 
 private final class NativeHandle: @unchecked Sendable {
     let pointer: UnsafeMutableRawPointer
@@ -24,9 +53,14 @@ actor LocalModel {
     private var handle: NativeHandle?
     func unload() { handle = nil }
 
-    private func load(_ file: URL) throws -> NativeHandle {
+    private func load(_ file: URL, qaProbe: Bool = false) throws -> NativeHandle {
         try Task.checkCancellation()
-        if let handle { return handle }
+        if let handle {
+            #if DEBUG && targetEnvironment(simulator)
+            if qaProbe { BoltSimulatorInferenceProbe.mark(.cachedModel) }
+            #endif
+            return handle
+        }
         #if targetEnvironment(simulator)
         let gpu: Int32 = 0
         #else
@@ -38,7 +72,15 @@ actor LocalModel {
         }
         var opened: OKModel? = nil
         let result = file.path.withCString { path in
-            ok_model_open_cancellable(path, gpu, shouldCancel, &opened)
+            #if DEBUG && targetEnvironment(simulator)
+            if qaProbe {
+                BoltSimulatorInferenceProbe.mark(.openBegin)
+                let code = ok_model_open_probed(path, gpu, shouldCancel, &opened, BoltSimulatorInferenceProbe.nativeCheckpoint)
+                BoltSimulatorInferenceProbe.mark(.openReturn)
+                return code
+            }
+            #endif
+            return ok_model_open_cancellable(path, gpu, shouldCancel, &opened)
         }
         if result == -2 { throw CancellationError() }
         if result == -3 {
@@ -62,7 +104,12 @@ actor LocalModel {
         guard let prompt = BoltRegularTextOnlyPolicy.prompt(for: input) else {
             throw OneKitError.message("Enter a plain-text question of up to 850 UTF-8 bytes.")
         }
-        let native = try load(file)
+        #if DEBUG && targetEnvironment(simulator)
+        let qaProbe = BoltSimulatorInferenceProbe.enabled
+        #else
+        let qaProbe = false
+        #endif
+        let native = try load(file, qaProbe: qaProbe)
         let filterDraft: (@Sendable (String) -> Void)?
         if let onDraft {
             filterDraft = { candidate in
@@ -70,7 +117,7 @@ actor LocalModel {
                 onDraft(visible)
             }
         } else { filterDraft = nil }
-        let raw = try generate(prompt, using: native, grammar: nil, onDraft: filterDraft)
+        let raw = try generate(prompt, using: native, grammar: nil, onDraft: filterDraft, qaProbe: qaProbe)
         try Task.checkCancellation()
         guard let visible = BoltRegularTextOnlyPolicy.visible(raw) else {
             throw OneKitError.message("The offline model didn’t produce a plain-text reply. Try a different question.")
@@ -164,12 +211,16 @@ actor LocalModel {
     }
 
     private func generate(_ prompt: String, using native: NativeHandle, grammar: String?,
-                          maxTokens: Int32 = 320, onDraft: (@Sendable (String) -> Void)? = nil) throws -> String {
+                          maxTokens: Int32 = 320, onDraft: (@Sendable (String) -> Void)? = nil,
+                          qaProbe: Bool = false) throws -> String {
         try Task.checkCancellation()
         // The synchronous native bridge calls this between prefill batches.
         let shouldCancel: @convention(c) () -> Int32 = {
             Task<Never, Never>.isCancelled ? 1 : 0
         }
+        #if DEBUG && targetEnvironment(simulator)
+        if qaProbe { BoltSimulatorInferenceProbe.mark(.prefillBegin) }
+        #endif
         let start = prompt.withCString { p in
             if let grammar {
                 return grammar.withCString { g in
@@ -178,6 +229,11 @@ actor LocalModel {
             }
             return ok_prompt_begin_cancellable(native.pointer, p, maxTokens, nil, shouldCancel)
         }
+        #if DEBUG && targetEnvironment(simulator)
+        if qaProbe { BoltSimulatorInferenceProbe.mark(.prefillReturn) }
+        var firstNativeStep = true
+        var reportedDraft = false
+        #endif
         if start == -5 { throw CancellationError() }
         try Task.checkCancellation()
         guard start > 0 else {
@@ -190,10 +246,19 @@ actor LocalModel {
         for _ in 0..<Int(maxTokens) {
             try Task.checkCancellation()
             let count = piece.withUnsafeMutableBufferPointer { p in
-                ok_next_piece(native.pointer,p.baseAddress,Int32(p.count))
+                #if DEBUG && targetEnvironment(simulator)
+                if qaProbe && firstNativeStep {
+                    firstNativeStep = false
+                    return ok_next_piece_probed(native.pointer, p.baseAddress, Int32(p.count), BoltSimulatorInferenceProbe.nativeCheckpoint)
+                }
+                #endif
+                return ok_next_piece(native.pointer,p.baseAddress,Int32(p.count))
             }
             if count == 0 { break }
             guard count > 0, count <= piece.count else { throw OneKitError.message("The model stopped while generating.") }
+            #if DEBUG && targetEnvironment(simulator)
+            if qaProbe && data.isEmpty { BoltSimulatorInferenceProbe.mark(.firstSwiftPiece) }
+            #endif
             let chunk = piece.prefix(Int(count)).map { UInt8(bitPattern: $0) }
             data.append(contentsOf: chunk)
             if let onDraft {
@@ -203,6 +268,12 @@ actor LocalModel {
                 if (lastDraftAt == 0 || now - lastDraftAt >= 80_000_000),
                    let snapshot = draft.takeSnapshot() {
                     try Task.checkCancellation()
+                    #if DEBUG && targetEnvironment(simulator)
+                    if qaProbe && !reportedDraft && BoltRegularTextOnlyPolicy.visible(snapshot) != nil {
+                        BoltSimulatorInferenceProbe.mark(.firstEligibleDraft)
+                        reportedDraft = true
+                    }
+                    #endif
                     onDraft(snapshot)
                     lastDraftAt = now
                 }

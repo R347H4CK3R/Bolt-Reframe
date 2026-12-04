@@ -21,7 +21,11 @@ jobs:
           test "$(uname -m)" = arm64
           root="$(mktemp -d)"
           device=""
+          log_pid=""
+          filter_pid=""
           cleanup() {
+            if [[ -n "$log_pid" ]]; then kill "$log_pid" 2>/dev/null || true; fi
+            if [[ -n "$filter_pid" ]]; then kill "$filter_pid" 2>/dev/null || true; fi
             if [[ -n "$device" ]]; then
               xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
               xcrun simctl delete "$device" >/dev/null 2>&1 || true
@@ -116,7 +120,20 @@ jobs:
           )"
           echo "Stage passed: configured isolated XCTest targets."
           result="$root/stream.xcresult"
-          echo "Stage: testing real offline completion and Stop."
+          mkfifo "$root/probe.fifo"
+          awk '
+            match($0, /bolt_inference_stage=(open_begin|model_loaded|context_ready|open_return|cached_model|prefill_begin|prefill_return|first_native_sample|first_swift_piece|first_eligible_draft) uptime_ns=[0-9]+$/) {
+              print substr($0, RSTART, RLENGTH); fflush()
+            }
+          ' < "$root/probe.fifo" &
+          filter_pid=$!
+          xcrun simctl spawn "$device" log stream --level info --style compact \
+            --predicate 'subsystem == "com.nickel.boltreframe" AND category == "SimulatorInferenceProbe"' \
+            > "$root/probe.fifo" 2>/dev/null &
+          log_pid=$!
+          sleep 1
+          kill -0 "$log_pid" && kill -0 "$filter_pid" || { echo "Independent probe collector did not start."; exit 1; }
+          echo "Stage: testing real offline completion and Stop with independent native tracing."
           xcodebuild test-without-building -xctestrun "$xctestrun" \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \

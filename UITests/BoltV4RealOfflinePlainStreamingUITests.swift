@@ -67,6 +67,7 @@ final class BoltV4RealOfflinePlainStreamingUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-bolt.connection.mode", "offline"]
         app.launchEnvironment["BOLT_CHAT_TEST_NAMESPACE"] = id
+        app.launchEnvironment["BOLT_INFERENCE_PROBE"] = "1"
         app.launch()
         let input = app.descendants(matching: .any)["bolt-question"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 25))
