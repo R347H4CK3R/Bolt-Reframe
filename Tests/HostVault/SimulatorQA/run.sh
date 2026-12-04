@@ -33,7 +33,7 @@ pin() {
     [[ "$(git hash-object "$tmp/Inputs/$filename")" == "$expected" ]] || fail "wrong exact fixture bytes: $filename"
 }
 pin BoltEncryptedStorageFoundation.swift 8e084e0df6c9f474d0be2235b8ca306ad3f41da9
-pin BoltEncryptedStorageFoundationTests.swift 074696ba2fcd95dcc5b5b7a8611f7196f1c19c2d
+pin BoltEncryptedStorageFoundationTests.swift 62a3a8c1a6069037e5a03c93d93f4f88dab2ec82
 cp "$here/Host.swift" "$here/project.yml" "$here/VaultFoundationQA.entitlements" "$here/validate.py" "$here/sim_ent.py" "$tmp/"
 (cd "$tmp" && shasum -a 256 Inputs/*.swift Host.swift project.yml VaultFoundationQA.entitlements validate.py sim_ent.py)
 shasum -a 256 "$here/run.sh"

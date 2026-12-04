@@ -46,6 +46,29 @@ final class BoltEncryptedStorageFoundationTests: XCTestCase {
         XCTAssertNil(initially)
         try await one.save(sample)
         let attributes=try manager.attributesOfItem(atPath:file.path)
+        #if targetEnvironment(simulator)
+        if attributes[.protectionKey] as? FileProtectionType != .complete {
+            // Independent synthetic Foundation control; the vault assertion below always runs.
+            let control = dir.appendingPathComponent("foundation-protection-probe")
+            func flag(_ url: URL) -> String {
+                guard let info = try? manager.attributesOfItem(atPath: url.path) else { return "stat-error" }
+                guard let value = info[.protectionKey] else { return "missing" }
+                return (value as? FileProtectionType) == .complete ? "complete" : "other"
+            }
+            func probe(_ operation: () throws -> Void) -> String {
+                do { try operation(); return flag(control) }
+                catch { return "operation-error-" + String((error as NSError).code) }
+            }
+            let direct = probe {
+                try Data([0x5a]).write(to: control, options: [.atomic, .completeFileProtection])
+            }
+            let postSet = probe {
+                try Data([0x5a]).write(to: control, options: [.atomic])
+                try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: control.path)
+            }
+            print("VAULT_SIM_CLASS_A vault=\(flag(file)) direct=\(direct) postSet=\(postSet)")
+        }
+        #endif
         XCTAssertEqual(attributes[.protectionKey] as? FileProtectionType,.complete)
         XCTAssertNil(try Data(contentsOf:file).range(of:sample))
         let reopened=try BoltEncryptedVault(url:file,scope:.memorySnapshot)
