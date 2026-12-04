@@ -4,6 +4,7 @@ options:
     iOS: "26.0"
 configs:
   Debug: debug
+  Release: release
 settings:
   base:
     SUPPORTED_PLATFORMS: iphonesimulator
