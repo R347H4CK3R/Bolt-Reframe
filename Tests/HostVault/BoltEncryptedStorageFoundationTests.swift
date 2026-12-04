@@ -87,4 +87,62 @@ final class BoltEncryptedStorageFoundationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: legacy),sample)
         XCTAssertThrowsError(try BoltEncryptedVault(url: legacy, scope: .memorySnapshot, keys: FaultyProvider()))
     }
+
+    // Auditable synthetic provider: returning an existing key cannot touch the real Keychain.
+    struct ExistingOnlyProvider: BoltVaultKeySource {
+        let bytes: Data
+        enum Fail: Error { case unexpectedCreation }
+        func existingKey(for scope: BoltVaultScope) throws -> SymmetricKey? { SymmetricKey(data: bytes) }
+        func createKeyIfAbsent(for scope: BoltVaultScope) throws -> SymmetricKey {
+            XCTFail("Must not attempt key creation for an existing authenticated envelope")
+            throw Fail.unexpectedCreation
+        }
+    }
+
+    func testExistingVaultWithWrongKeyIsNotOverwritten() async throws {
+        let scope = BoltVaultScope.memorySnapshot
+        let storedKey = SymmetricKey(data: Data(repeating: 0x3a, count: 32))
+        let presentedKey = SymmetricKey(data: Data(repeating: 0xb7, count: 32))
+        let prior = try BoltVaultEnvelope.seal(sample, key: storedKey, scope: scope)
+        XCTAssertEqual(try BoltVaultEnvelope.open(prior, key: storedKey, scope: scope), sample)
+        try await assertAuthenticationRefusalPreserves(prior, presentedKey: presentedKey, scope: scope)
+    }
+
+    func testExistingVaultWithTamperedTagIsNotOverwritten() async throws {
+        let scope = BoltVaultScope.memorySnapshot
+        let storedKey = SymmetricKey(data: Data(repeating: 0x65, count: 32))
+        var prior = try BoltVaultEnvelope.seal(sample, key: storedKey, scope: scope)
+        XCTAssertEqual(try BoltVaultEnvelope.open(prior, key: storedKey, scope: scope), sample)
+        // The final byte is part of the authentication tag, not the envelope header.
+        prior[prior.index(before: prior.endIndex)] ^= 1
+        try await assertAuthenticationRefusalPreserves(prior, presentedKey: storedKey, scope: scope)
+    }
+
+    private func assertAuthenticationRefusalPreserves(
+        _ prior: Data, presentedKey: SymmetricKey, scope: BoltVaultScope
+    ) async throws {
+        let manager = FileManager.default
+        let dir = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: dir) }
+        let vaultPath = dir.appendingPathComponent("memory.boltvault")
+        let legacyPath = dir.appendingPathComponent("memory.json")
+        let legacy = Data("synthetic legacy fixture".utf8)
+        try BoltVaultEnvelope.validateStructure(prior)
+        try prior.write(to: vaultPath)
+        try legacy.write(to: legacyPath)
+        let vault = try BoltEncryptedVault(url: vaultPath, scope: scope,
+                                          keys: ExistingOnlyProvider(bytes: presentedKey.withUnsafeBytes { Data($0) }))
+        do {
+            try await vault.save(Data("synthetic replacement".utf8))
+            XCTFail("An unverifiable existing vault must not be replaced")
+        } catch CryptoKitError.authenticationFailure {
+            // Distinguish authentication refusal from invalid structure, missing key,
+            // unexpected key creation, or the macOS protected-write guard.
+        } catch {
+            XCTFail("Expected CryptoKit authenticationFailure, got \(error)")
+        }
+        XCTAssertEqual(try Data(contentsOf: vaultPath), prior)
+        XCTAssertEqual(try Data(contentsOf: legacyPath), legacy)
+    }
 }

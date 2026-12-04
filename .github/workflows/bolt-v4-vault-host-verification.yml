@@ -33,4 +33,4 @@ jobs:
           SWIFT
           xcrun swiftc -swift-version 6 -typecheck "$qa/Sources/Bolt/BoltEncryptedStorageFoundation.swift"
           xcrun swift test --package-path "$qa" --scratch-path "$qa/.build" --filter BoltEncryptedStorageFoundationTests | tee "$qa/result"
-          grep -F 'Executed 3 tests, with 0 failures (0 unexpected)' "$qa/result"
+          grep -F 'Executed 5 tests, with 0 failures (0 unexpected)' "$qa/result"
