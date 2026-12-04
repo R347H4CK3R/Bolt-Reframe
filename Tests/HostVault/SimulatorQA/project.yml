@@ -1,0 +1,58 @@
+name: VaultFoundationQA
+options:
+  deploymentTarget:
+    iOS: "26.0"
+configs:
+  Debug: debug
+settings:
+  base:
+    SUPPORTED_PLATFORMS: iphonesimulator
+    SDKROOT: iphonesimulator
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGNING_ALLOWED: YES
+    AD_HOC_CODE_SIGNING_ALLOWED: YES
+    CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+    DEVELOPMENT_TEAM: ""
+    PROVISIONING_PROFILE_SPECIFIER: ""
+    PROVISIONING_PROFILE: ""
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  VaultFoundationQA:
+    type: application
+    platform: iOS
+    sources:
+      - path: Host.swift
+      - path: Inputs/BoltEncryptedStorageFoundation.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nickel.boltreframe.VaultFoundationQA
+        PRODUCT_NAME: VaultFoundationQA
+        PRODUCT_MODULE_NAME: Bolt
+        ENABLE_TESTABILITY: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_ENTITLEMENTS: VaultFoundationQA.entitlements
+  VaultFoundationQATests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Inputs/BoltEncryptedStorageFoundationTests.swift
+    dependencies:
+      - target: VaultFoundationQA
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nickel.boltreframe.VaultFoundationQA.Tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/VaultFoundationQA.app/VaultFoundationQA"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        SWIFT_VERSION: "5.0"
+schemes:
+  VaultFoundationQA:
+    build:
+      targets:
+        VaultFoundationQA: [test]
+        VaultFoundationQATests: [test]
+    test:
+      config: Debug
+      targets:
+        - name: VaultFoundationQATests
+          parallelizable: false
