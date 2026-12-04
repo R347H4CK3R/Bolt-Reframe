@@ -61,9 +61,9 @@ final class FlashCalculatorSession: ObservableObject {
             records = Array(await broker.history(projectID: id).reversed())
             error = nil
         } catch BrokerError.journalFull {
-            error = "Calculator history is full. Nothing was run."
+            self.error = "Calculator history is full. Nothing was run."
         } catch {
-            error = "The calculation could not be completed or saved. Check calculator history."
+            self.error = "The calculation could not be completed or saved. Check calculator history."
             if let broker, let workspaceID {
                 records = Array(await broker.history(projectID: workspaceID).reversed())
             }
