@@ -1,0 +1,199 @@
+name: Bolt v4 exact-model completion diagnostic
+on:
+  push:
+    branches: [qa/bolt-v4-real-model-completion]
+permissions:
+  contents: read
+jobs:
+  real-stream:
+    if: github.repository == 'R347H4CK3R/Bolt-Reframe' && github.event.repository.private == false && github.ref == 'refs/heads/qa/bolt-v4-real-model-completion'
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify real offline completion only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(uname -m)" = arm64
+          root="$(mktemp -d)"
+          device=""
+          log_pid=""
+          filter_pid=""
+          cleanup() {
+            if [[ -n "$log_pid" ]]; then kill "$log_pid" 2>/dev/null || true; fi
+            if [[ -n "$filter_pid" ]]; then kill "$filter_pid" 2>/dev/null || true; fi
+            if [[ -n "$device" ]]; then
+              xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
+              xcrun simctl delete "$device" >/dev/null 2>&1 || true
+            fi
+            rm -rf "$root"
+          }
+          trap cleanup EXIT
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          xcodebuild -version
+          xcodegen --version
+          xcrun simctl list --json > "$root/sim.json"
+          read -r runtime hardware < <(python3 - "$root/sim.json" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          runtimes = [r for r in data["runtimes"] if r["isAvailable"]
+                      and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-26-")]
+          assert runtimes, "No available iOS 26 Simulator runtime"
+          runtime = max(runtimes, key=lambda r: tuple(int(x) for x in r["version"].split(".")))
+          device = "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Plus"
+          assert any(d["identifier"] == device for d in data["devicetypes"])
+          print(runtime["identifier"], device)
+          PY
+          )
+          device="$(xcrun simctl create "Bolt Private Streaming Fixture" "$hardware" "$runtime")"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b > "$root/boot.log" 2>&1 || { echo "Simulator boot failed."; exit 1; }
+          bash scripts/setup-simulator-framework.sh
+          xcodegen generate
+          derived="$root/derived"
+          echo "Stage: compiling app and UI tests."
+          xcodebuild build-for-testing -project Bolt.xcodeproj -scheme Bolt -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath "$derived" -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES > "$root/build.log" 2>&1 || { echo "Simulator test build failed."; exit 1; }
+
+          echo "Stage passed: app and UI test compile."
+          available="$(df -Pk "$root" | awk 'NR==2 {print $4}')"
+          [[ "$available" -ge 12582912 ]] || { echo "Insufficient space for exact model fixture."; exit 1; }
+          echo "Stage: staging pinned model."
+          ./scripts/prepare-bundled-model.sh > "$root/model.log" 2>&1 || { echo "Pinned Qwen fixture preparation failed."; exit 1; }
+          app="$derived/Build/Products/Debug-iphonesimulator/Bolt.app"
+          [[ -d "$app" && ! -e "$app/BoltCore.gguf" && ! -e "$app/embedded.mobileprovision" ]]
+          [[ "$(lipo -archs "$app/Bolt")" == arm64 ]]
+          xcrun vtool -show-build "$app/Bolt" | grep -F IOSSIMULATOR >/dev/null
+          [[ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")" == com.nickel.boltreframe ]]
+          ln vendor/BoltCore.gguf "$app/BoltCore.gguf" || cp vendor/BoltCore.gguf "$app/BoltCore.gguf"
+          verify_model() {
+            python3 - "$1" <<'PY'
+          import hashlib, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          assert p.is_file() and not p.is_symlink() and p.stat().st_size == 2497282720
+          with p.open("rb") as f:
+              assert hashlib.file_digest(f, "sha256").hexdigest() == "430e67300a501e31fa0a1a7d458d271c119c20ff2f35e92428619b72d2b6f018"
+          PY
+          }
+          verify_model "$app/BoltCore.gguf"
+          echo "Stage passed: exact bundled model size and digest."
+          # Adding a bundle resource changes its seal. Preserve any Simulator entitlements.
+          if codesign -d "$app" > /dev/null 2>&1; then
+            codesign -d --entitlements "$root/app.entitlements" "$app" 2>"$root/sign.log"
+            if [[ -s "$root/app.entitlements" ]]; then
+              codesign --force --sign - --entitlements "$root/app.entitlements" "$app" 2>>"$root/sign.log"
+            else
+              codesign --force --sign - "$app" 2>>"$root/sign.log"
+            fi
+            codesign --verify "$app"
+          fi
+          export BOLT_STREAM_FINISH_ID="$(uuidgen)" BOLT_STREAM_STOP_ID="$(uuidgen)"
+          xctestrun="$(python3 - "$derived/Build/Products" <<'PY'
+          import os, pathlib, plistlib, sys
+          paths = list(pathlib.Path(sys.argv[1]).glob("*.xctestrun"))
+          assert len(paths) == 1
+          path = paths[0]
+          with path.open("rb") as f:
+              payload = plistlib.load(f)
+          name = "BoltConnectedUITests"
+          if "TestConfigurations" in payload:
+              targets = [target for config in payload["TestConfigurations"] for target in config["TestTargets"]
+                         if target.get("BlueprintName") == name]
+          else:
+              targets = [target for key, target in payload.items()
+                         if not key.startswith("__") and isinstance(target, dict)
+                         and (key == name or target.get("BlueprintName") == name
+                              or pathlib.PurePath(target.get("TestBundlePath", "")).name == name + ".xctest")]
+          assert len(targets) == 1, "Expected exactly one Bolt UI test target"
+          targets[0].setdefault("EnvironmentVariables", {}).update(
+              BOLT_REAL_STREAM_RUN="1", BOLT_STREAM_FINISH_ID=os.environ["BOLT_STREAM_FINISH_ID"],
+              BOLT_STREAM_STOP_ID=os.environ["BOLT_STREAM_STOP_ID"])
+          with path.open("wb") as f:
+              plistlib.dump(payload, f)
+          print(path)
+          PY
+          )"
+          echo "Stage passed: configured isolated XCTest targets."
+          result="$root/stream.xcresult"
+          mkfifo "$root/probe.fifo"
+          awk '
+            match($0, /bolt_inference_stage=(open_begin|model_loaded|context_ready|open_return|cached_model|prefill_begin|prefill_return|first_native_sample|first_swift_piece|first_eligible_draft) uptime_ns=[0-9]+$/) {
+              print substr($0, RSTART, RLENGTH); fflush()
+            }
+          ' < "$root/probe.fifo" &
+          filter_pid=$!
+          xcrun simctl spawn "$device" log stream --level info --style compact \
+            --predicate 'subsystem == "com.nickel.boltreframe" AND category == "SimulatorInferenceProbe"' \
+            > "$root/probe.fifo" 2>/dev/null &
+          log_pid=$!
+          sleep 1
+          kill -0 "$log_pid" && kill -0 "$filter_pid" || { echo "Independent probe collector did not start."; exit 1; }
+          echo "Stage: testing real offline completion with independent native tracing."
+          xcodebuild test-without-building -xctestrun "$xctestrun" \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+            -maximum-test-execution-time-allowance 270 -resultBundlePath "$result" \
+            -only-testing:BoltConnectedUITests/BoltV4RealOfflinePlainStreamingUITests/testRealPartialCompletesAndReopens \
+            2>&1 | tee "$root/test.log" | awk '
+              /^BOLT_TEST_PHASE (finish-start|offline-ready|route-ready|confirmed|stop-visible|partial-visible|finish-origin-wait|finish-origin-present|finish-origin-valid|finish-idle-clean|finish-reply-read-start|finish-reply-read|finish-authoritative|finish-relaunch-start|finish-relaunch-return|finish-reopened-question|finish-reopened)$/ {
+                print; fflush()
+              }
+            ' || {
+            echo "Focused completion XCTest failed or timed out; no release evidence."
+            if [[ -d "$result" ]] && xcrun xcresulttool get test-results summary --path "$result" > "$root/failure-summary.json" 2>/dev/null; then
+              python3 - "$root/failure-summary.json" 2>/dev/null <<'PY' || echo "Structured test counts unavailable."
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as stream:
+              data = json.load(stream)
+          keys = ("totalTestCount", "passedTests", "failedTests", "skippedTests")
+          counts = [data[k] for k in keys]
+          assert all(type(v) is int and 0 <= v <= 4 for v in counts)
+          print("Focused completion test counts: total=%d passed=%d failed=%d skipped=%d" % tuple(counts))
+          PY
+            else
+              echo "Structured test counts unavailable."
+            fi
+            exit 1
+          }
+          echo "Stage passed: XCTest process exited successfully; checking receipts."
+          xcrun xcresulttool get test-results summary --path "$result" > "$root/summary.json"
+          xcrun xcresulttool export attachments --path "$result" --output-path "$root/receipts" >/dev/null
+          installed="$(xcrun simctl get_app_container "$device" com.nickel.boltreframe app)"
+          verify_model "$installed/BoltCore.gguf"
+          container="$(xcrun simctl get_app_container "$device" com.nickel.boltreframe data)"
+          python3 - "$root" "$container" <<'PY'
+          import json, os, pathlib, sys, uuid
+          root, container = map(pathlib.Path, sys.argv[1:])
+          summary = json.loads((root / "summary.json").read_bytes())
+          assert summary["totalTestCount"] == summary["passedTests"] == 1
+          assert summary["failedTests"] == summary["skippedTests"] == 0
+          receipts = root / "receipts"
+          manifest = json.loads((receipts / "manifest.json").read_bytes())
+          files = [a["exportedFileName"] for t in manifest for a in t["attachments"]
+                   if a.get("suggestedHumanReadableName", "").startswith("bolt-finished-reply")]
+          assert len(files) == 1 and files[0] == pathlib.Path(files[0]).name
+          reply = (receipts / files[0]).read_text(encoding="utf-8")
+          assert reply.strip()
+          home = container / "Library/Application Support/Bolt"
+          assert not os.path.lexists(home / "OfflineModel.gguf")
+          folder = home / "ChatHistory" / ("UITest-" + os.environ["BOLT_STREAM_FINISH_ID"])
+          prompt = "Write six short lines of plain prose about the amber window of a lighthouse in winter."
+          assert folder.is_dir() and not folder.is_symlink()
+          sessions = list(folder.iterdir())
+          assert len(sessions) == 1
+          file, = sessions
+          assert file.is_file() and not file.is_symlink() and file.suffix == ".json"
+          file_id = uuid.UUID(file.stem)
+          session = json.loads(file.read_bytes())
+          assert uuid.UUID(session["id"]) == file_id
+          assert session["entries"] == [
+              {"isUser": True, "text": prompt, "sources": []},
+              {"isUser": False, "text": reply, "sources": []},
+          ]
+          print("Focused real completion passed, with exact model and archive checks. Stop and release not tested.")
+          PY
